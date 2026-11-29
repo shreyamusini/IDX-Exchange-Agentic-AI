@@ -139,7 +139,7 @@ export async function getTopCities(from: string, to: string, limit: number, type
 // The first and last sale date in the table, so stats can skip partial months.
 export async function getDataRange(): Promise<DataRange> {
   const [row] = await query<{ first: string | null; last: string | null }>(
-    "SELECT MIN(CloseDate) AS first, MAX(CloseDate) AS last FROM california_sold WHERE PropertyType = ? AND ClosePrice > 0",
+    "SELECT MIN(CloseDate) AS first, MAX(CloseDate) AS last FROM california_sold WHERE PropertyType = ? AND ClosePrice > 0 AND CloseDate <= CURDATE()",
     ["Residential"],
   );
   return { first: row?.first ?? null, last: row?.last ?? null };

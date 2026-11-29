@@ -1,0 +1,224 @@
+import { classifyIntent, type Intent } from "./intent.ts";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import {safeUserId} from "../../mls-integration/scripts/session.ts"
+import { describeAgent, listingIds, marketStatsAgent, propertySearchAgent, ragAgent, recommendationAgent, type AgentResult, } from "./agents.ts";
+import { emailDraftAgent } from "./email.ts";
+import { formatCombinedResponse } from "./combine.ts";
+import { parseArgs } from "node:util";
+
+const DEFAULT_USER = "whatsapp-default";
+
+type OrchestratorSession = {
+    lastIntent?: Intent,
+    lastListings: string[],
+    updatedAt: number,
+};
+
+export type OrchestratorResponse = {
+    intents: Intent[];
+    mixed: boolean;
+    message: string;
+    results: AgentResult[];
+};
+
+export type Agents = {
+    search: (query: string, userId: string, mixed?: boolean) => Promise<AgentResult>;
+    describe: (query: string) => Promise<AgentResult>;
+    recommend: (listing: string) => Promise<AgentResult>;
+    market: (query: string) => Promise<AgentResult>;
+    knowledge: (query: string) => Promise<AgentResult>;
+};
+
+const REAL_AGENTS: Agents = {
+    search: propertySearchAgent,
+    describe: describeAgent,
+    recommend: recommendationAgent,
+    market: marketStatsAgent,
+    knowledge: ragAgent,
+};
+
+const SKILL_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const SESSIONS_DIR = path.join(SKILL_DIR, "sessions");
+export const SESSION_TTL_MS = 30 * 60 * 1000;
+
+function freshSession(): OrchestratorSession {
+    return {lastListings: [], updatedAt: 0};
+}
+
+export function loadSession(userId: string): OrchestratorSession {
+    const file = path.join(SESSIONS_DIR, `${safeUserId(userId)}.json`);
+    if (!existsSync(file)) return freshSession();
+    try {
+        const raw = readFileSync(file, "utf8");
+        const saved = JSON.parse(raw) as OrchestratorSession;
+        if (Date.now() - saved.updatedAt > SESSION_TTL_MS) return freshSession();
+        return saved;
+    } catch {
+        return freshSession();
+    }
+}
+
+export function saveSession(userId: string, session: OrchestratorSession): void {
+    const file = path.join(SESSIONS_DIR, `${safeUserId(userId)}.json`);
+    mkdirSync(SESSIONS_DIR, {recursive: true});
+    writeFileSync(file, JSON.stringify({...session, updatedAt: Date.now()}));
+}
+
+const MLS_NUMBER = /\bmls\s*#?\s*(\d{5,})/i;
+const LONG_NUMBER =  /\b(\d{8,})\b/;
+const POSITIONS: Record<string, number> = { first: 0, "1st": 0, second: 1, "2nd": 1, third: 2, "3rd": 2, fourth: 3, "4th": 3, fifth: 4, "5th": 4 };
+const POSITION_WORD = new RegExp(`\\b(${Object.keys(POSITIONS).join("|")})\\b`, "i");
+const ADDRESS_AFTER_LIKE = /\b(?:like|similar to|comparable to|compared to)\s+(\d[^?!]*)/i;
+
+function addressIn(query: string): string | null {
+    const m = query.match(ADDRESS_AFTER_LIKE);
+    if (!m) return null;
+    const address = m[1]
+    .split(/,|\s+(?:and|with|but)\s+/i)[0]
+    .replace(/\s+please\b.*$/i, "")
+    .replace(/[.\s]+$/, "")
+    .trim();
+    return address || null;
+}
+
+export function resolveListing(query: string, lastListings: string[]): string | null {
+
+    const mls = query.match(MLS_NUMBER) ?? query.match(LONG_NUMBER)
+    if (mls) return mls[1];
+
+    const position = query.match(POSITION_WORD);
+    if (position) {
+        const index = POSITIONS[position[1].toLowerCase()];
+        return lastListings[index] ?? null;
+    }
+
+    const numbered = query.match(/(?:#|\bnumber\s+)(\d+)\b/i);  
+    if (numbered) return lastListings[Number(numbered[1]) - 1] ?? null;
+    if (/\blast\s+one\b/i.test(query)) return lastListings.at(-1) ?? null;
+
+    const address = addressIn(query);
+    if (address) return address;
+
+    if (/\b(that|this)\s+one\b|\bit\b/i.test(query)) return lastListings[0] ?? null;
+
+    return null
+
+}
+
+export async function orchestrate(query: string, userId: string, agents: Agents = REAL_AGENTS): Promise<OrchestratorResponse> {
+    const session = loadSession(userId)
+    const {intents, mixed} = await classifyIntent(query, session.lastIntent)
+
+    if (intents.length === 0) {
+        return {intents: [], mixed: false, results: [], 
+            message: "I'm not sure how to help with that. Try asking about homes, a market, or a real estate term."
+        }
+    }
+
+    const work = intents.filter((i) => i !== 'email')
+    // Part of a bigger request (several agents, or an email that needs listings to summarize):
+    // the search should show results now instead of asking follow-up questions.
+    const needsResultsNow = work.length > 1 || intents.includes("email");
+    const tasks: Promise<AgentResult>[] = [];
+    for (const intent of work) {
+        if (intent === 'search') {
+            tasks.push(agents.search(query, userId, needsResultsNow));
+        }
+        if (intent === 'describe') {
+            tasks.push(agents.describe(query));
+        }
+        if (intent === 'market') {
+            tasks.push(agents.market(query));
+        }
+        if (intent === 'knowledge') {
+            tasks.push(agents.knowledge(query));
+        }
+        if (intent === 'recommend') {
+            const listing = resolveListing(query, session.lastListings);
+            if (listing) {
+                tasks.push(agents.recommend(listing))
+            } 
+            else {
+                tasks.push(Promise.resolve({
+                agent: "recommend" as const, 
+                ok: true, 
+                message: "Which home? Send its MLS number or address, or say 'the first one' after a search.",
+            }));
+                
+    }
+}
+    }
+    const finished = await Promise.allSettled(tasks)
+    const results: AgentResult[] = [];
+    for (let i = 0; i < finished.length; i++) {
+        const s = finished[i];
+        if (s.status === 'fulfilled') {
+            results.push(s.value);
+        } else {
+            console.error(`${work[i]} agent failed:`, s.reason);
+            results.push({agent: work[i], ok: false, message: "Something went wrong with this part."});
+        }
+    }
+
+    let message: string;
+    if (intents.includes("email")) {
+        message = emailDraftAgent(query, results).message
+    } else {
+        message = formatCombinedResponse(results);
+    }
+
+    let newListings: string[] = [];
+    for (const r of results) {
+        const ids = listingIds(r.data);
+        if (ids.length > 0) {
+            newListings = ids;
+            break;
+        }
+    }
+    const lastListings = newListings.length > 0 ? newListings : session.lastListings;
+
+    saveSession(userId, {
+        lastIntent: work.includes("search") ? "search" : work[0],
+        lastListings,
+        updatedAt: Date.now(),
+    });
+
+    return { intents, mixed, message, results};
+}
+
+function out(data: Record<string, unknown>): void {
+    console.log(JSON.stringify(data, null, 2));
+}
+
+async function main(): Promise<void> {
+    const { values } = parseArgs({
+        options: {
+            user: { type: "string" },
+            message: { type: "string" },
+        },
+    });
+
+    const message = values.message?.trim();
+    const user = values.user?.trim() || DEFAULT_USER;
+
+    if (!message) {
+        out({ ok: false, error: 'Pass --message "<what the user said>".' });
+        process.exitCode = 1;
+        return;
+    }
+
+    const response = await orchestrate(message, user);
+    out({ ok: true, ...response });
+}
+
+const isMain = process.argv[1] !== undefined && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) {
+    try {
+        await main();
+    } catch (err) {
+        out({ ok: false, error: (err as Error).message ?? String(err) });
+        process.exitCode = 1;
+    }
+}

@@ -1,5 +1,5 @@
 {
-  "name": "semantic-search",
+  "name": "recommendations",
   "private": true,
   "type": "module",
   "devDependencies": {

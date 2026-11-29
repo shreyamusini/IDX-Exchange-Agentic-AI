@@ -1,12 +1,14 @@
 # IDX Exchange · Agentic MLS Assistant
 
-A WhatsApp real estate assistant built on [OpenClaw](https://github.com/openclaw/openclaw). Users message it in plain English, and one coordinator agent picks the right skill for each message:
+A WhatsApp real estate assistant built on [OpenClaw](https://github.com/openclaw/openclaw). Users message it in plain English. Every message goes through one orchestrator, which works out what the user is asking for, sends it to the right specialist agent (or several at once), and returns one combined reply:
 
 - **Find homes** through a conversation that asks follow-up questions and remembers the answers
 - **Search by description**: "charming craftsman with mountain views" finds listings by meaning, not keywords
 - **Recommend similar homes** to one the user likes, with a price check against recent sales
 - **Answer market questions** like "Is now a good time to buy in San Diego?" with numbers from closed sales
 - **Explain terms and data fields** like "What does DOM mean?" from source documents, with citations
+- **Draft client emails** that summarize homes and market data
+- **Handle mixed requests** like "Find me affordable homes in Pasadena and tell me whether prices are rising." by running several agents in parallel and merging their answers
 
 ```
 User:  Find homes in Irvine
@@ -37,28 +39,45 @@ Agent: A *list-to-close ratio* is the ClosePrice divided by the ListPrice. It's 
 
 ```
 WhatsApp ──▶ OpenClaw gateway ──▶ Coordinator agent (gpt-6-luna)
-                                        │  picks a skill by its SKILL.md description
-     ┌──────────────┬─────────────────┼──────────────────┬──────────────────┐
-     ▼              ▼                 ▼                  ▼                  ▼
-mls-integration  semantic-search  recommendations  market-analytics   rag-assistant
- find homes,      search by         homes like one    market numbers    what terms and
- sold comps       description       listing + price   for a city        fields mean
-                                    check
-     │              │                 │                  │                  │
-     └──────────────┴────────┬────────┴──────────────────┘                  │
-                             ▼                                              ▼
-              MySQL: rets_property · california_sold             indexed documents
+                                        │  its only skill: orchestrator
+                                        ▼
+                                  orchestrator
+                 classifyIntent → one or more intents → run those agents in parallel
+     ┌──────────────┬─────────────────┼──────────────────┬──────────────────┬──────────────┐
+     ▼              ▼                 ▼                  ▼                  ▼              ▼
+propertySearch  semantic search  recommendation    marketStats         rag            emailDraft
+  Agent                            Agent             Agent             Agent            Agent
+mls-integration  semantic-search  recommendations  market-analytics   rag-assistant  (built from the
+ find homes,      search by        homes like one    market numbers    what terms and  other agents'
+ sold comps       description      listing + price   for a city        fields mean     results)
+     │              │                 │                  │                  │              │
+     └──────────────┴────────┬────────┴──────────────────┘                  │              │
+                             ▼                                              ▼              │
+              MySQL: rets_property · california_sold             indexed documents         │
+                                                                                            ▼
+                                  formatCombinedResponse / email ──▶ one reply ◀────────────┘
 ```
 
-| The user asks… | Skill |
-|---|---|
-| "3 bed condos in Irvine under $1M", "more", "start over" | `mls-integration` |
-| "Something like a cozy beach cottage" | `semantic-search` |
-| "Homes like 350 S Fairway Dr", "more like MLS# 1118353294" | `recommendations` |
-| "What's the list-to-close ratio in Pasadena?" | `market-analytics` |
-| "What *is* a list-to-close ratio?" | `rag-assistant` |
+| The user asks… | Intent | Agent |
+|---|---|---|
+| "3 bed condos in Irvine under $1M", "Under $1.2M", "more" | `search` | `propertySearchAgent` (`mls-integration`) |
+| "Something like a cozy beach cottage" | `describe` | semantic search (`semantic-search`) |
+| "Homes like 350 S Fairway Dr", "more like the second one" | `recommend` | `recommendationAgent` (`recommendations`) |
+| "What's the list-to-close ratio in Pasadena?" | `market` | `marketStatsAgent` (`market-analytics`) |
+| "What *is* a list-to-close ratio?" | `knowledge` | `ragAgent` (`rag-assistant`) |
+| "Draft an email to Sarah about condos in Tustin" | `search` + `email` | `propertySearchAgent`, then `emailDraftAgent` |
+| "Find me affordable homes in Pasadena and tell me whether prices are rising." | `search` + `market` | both, in parallel, merged into one reply |
 
-Each skill's `SKILL.md` description says what it's for and which skill handles the neighboring cases, so the skills don't compete for the same messages.
+### orchestrator (Week 9)
+
+```
+orchestrate.ts ─▶ loadSession: this user's last intent and last listings shown
+               ─▶ intent.ts: classifyIntent → intents, e.g. ["search", "market"]
+               ─▶ agents.ts: start every agent needed at once (Promise.allSettled)
+                     recommend: resolveListing turns "the second one" / "MLS# …" / an address into a listing
+               ─▶ email.ts or combine.ts: one email draft, or one reply with a section per agent
+               ─▶ saveSession: remember the intent and the listings for the next message
+```
 
 ### mls-integration (Weeks 3–4)
 
@@ -124,8 +143,9 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the original Week 1 workf
 | `semantic-search` | `skills/semantic-search/` | Finds the 5 active listings whose descriptions are most similar in meaning to what the user describes. |
 | `recommendations` | `skills/recommendations/` | Given a listing the user likes, finds the 5 most similar active listings and checks each price against recent comparable sales. |
 | `rag-assistant` | `skills/rag-assistant/` | Answers what real estate terms, MLS fields, and table columns mean, from indexed source documents, with citations. |
+| `orchestrator` | `skills/orchestrator/` | The single entry point. Classifies each message, routes it to one or several of the agents above, and returns one combined reply or an email draft. |
 
-**Shared code.** Several skills reuse each other's code instead of copying it, so all six folders must sit side by side in `skills/`:
+**Shared code.** Several skills reuse each other's code instead of copying it, so all seven folders must sit side by side in `skills/`:
 
 | Skill | Uses |
 |---|---|
@@ -133,6 +153,9 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the original Week 1 workf
 | `market-analytics` | the parser, and `mls-integration`'s database connection (`db.ts` and its `.env`) |
 | `semantic-search` | `mls-integration`'s database connection, column list, and property cards |
 | `recommendations` | `mls-integration`'s connection and cards, `market-analytics`' date windows, and `semantic-search`'s saved embeddings |
+| `orchestrator` | runs every other skill's command, and uses the parser and `mls-integration`'s safe user IDs |
+
+The coordinator agent's skill allowlist contains only `orchestrator`, so every message goes through its routing. The other skills stay installed and are run by the orchestrator.
 
 ---
 
@@ -189,17 +212,26 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the original Week 1 workf
     │   │   ├── format.ts                Cards with similarity and price-check lines
     │   │   └── recommend.ts             Entry point: connects the steps
     │   └── tests/                       60 tests (24 Python, 36 TypeScript)
-    └── rag-assistant/                   Week 8: document-grounded Q&A
+    ├── rag-assistant/                   Week 8: document-grounded Q&A
+    │   ├── SKILL.md
+    │   ├── requirements.txt
+    │   ├── docs/                        Source documents (Primer, Trestle, schema reference, market summary)
+    │   ├── scripts/
+    │   │   ├── build_index.py           Reads docs, chunks, embeds, saves the index
+    │   │   └── ask.py                   Retrieves the best chunks and writes a grounded answer
+    │   └── tests/                       33 tests
+    └── orchestrator/                    Week 9: single entry point and multi-agent routing
         ├── SKILL.md
-        ├── requirements.txt
-        ├── docs/                        Source documents (Primer, Trestle, schema reference, market summary)
         ├── scripts/
-        │   ├── build_index.py           Reads docs, chunks, embeds, saves the index
-        │   └── ask.py                   Retrieves the best chunks and writes a grounded answer
-        └── tests/                       33 tests
+        │   ├── intent.ts                classifyIntent(): keyword rules and tie-breakers → intents
+        │   ├── agents.ts                The agent registry: one function per agent, each runs its skill
+        │   ├── email.ts                 emailDraftAgent(): subject and plain-text body from the results
+        │   ├── combine.ts               formatCombinedResponse(): one reply with a section per agent
+        │   └── orchestrate.ts           orchestrate(), session memory, resolveListing, command entry point
+        └── tests/                       71 tests
 ```
 
-Not committed: `.env` files, `node_modules/`, `venv/`, `__pycache__/`, `skills/mls-integration/sessions/` (saved conversations), `skills/semantic-search/embeddings/`, and `skills/rag-assistant/index/`. The last two are rebuilt by `build.py` and `build_index.py`.
+Not committed: `.env` files, `node_modules/`, `venv/`, `__pycache__/`, `skills/mls-integration/sessions/` and `skills/orchestrator/sessions/` (saved conversations), `skills/semantic-search/embeddings/`, and `skills/rag-assistant/index/`. The last two are rebuilt by `build.py` and `build_index.py`.
 
 ---
 
@@ -208,6 +240,7 @@ Not committed: `.env` files, `node_modules/`, `venv/`, `__pycache__/`, `skills/m
 | Component | Tool |
 |---|---|
 | Agent framework | OpenClaw 2026.9.5, built from source with pnpm |
+| Routing | `orchestrator` skill in TypeScript: rule-based intent classification, parallel agents with `Promise.allSettled` |
 | Agent model | OpenAI `gpt-6-luna` |
 | Channel | WhatsApp (linked device via QR code) |
 | Database | MySQL `idx_exchange` with `rets_property` (active listings) and `california_sold` (sold homes) |
@@ -267,7 +300,7 @@ Copy the skill folders into the agent's workspace, keeping the folder names. Lea
 ```bash
 cd skills
 rsync -a --exclude venv --exclude node_modules --exclude __pycache__ \
-  property_search mls-integration market-analytics semantic-search recommendations rag-assistant \
+  property_search mls-integration market-analytics semantic-search recommendations rag-assistant orchestrator \
   ~/.openclaw/workspace/coordinator/skills/
 cd ~/.openclaw/workspace/coordinator/skills
 ```
@@ -276,6 +309,7 @@ Then install each skill's packages:
 
 ```bash
 (cd mls-integration && npm install)
+(cd orchestrator && npm install)
 
 # Python skills: one venv each
 for s in semantic-search recommendations rag-assistant; do
@@ -292,15 +326,16 @@ Build the two indexes. Each is a one-time run, repeated when the data or documen
 (cd rag-assistant && venv/bin/python3 scripts/build_index.py)    # embeds the documents in docs/
 ```
 
-Restart and confirm the skills are ready:
+Make the orchestrator the coordinator's only skill, then restart and confirm:
 
 ```bash
 cd ~/openclaw
+pnpm openclaw config set agents.entries.coordinator.skills '["orchestrator"]'
 pnpm openclaw gateway restart
 pnpm openclaw skills check --agent coordinator
 ```
 
-All six should be listed under "Ready and visible to model". Then send `/new` on WhatsApp to start a session that knows about them.
+`orchestrator` should be listed as visible to the model. Then send `/new` on WhatsApp to start a session that uses it.
 
 ---
 
@@ -328,12 +363,19 @@ All six should be listed under "Ready and visible to model". Then send `/new` on
 | "More like Fiorino Street" | Several matches, so it asks which one, then recommends for the chosen MLS number |
 | "What does DOM mean?", "What columns are in california_sold?" | An answer from the source documents, with the source named |
 | "Who won the World Series?" | "My documents don't cover that" |
+| "Find me affordable homes in Pasadena and tell me whether prices are rising." | Two sections in one reply: Pasadena listings, and the Pasadena market trend |
+| "What does DOM mean, and how fast are homes selling in Irvine?" | Two sections: the Irvine market report, and the definition |
+| "Draft an email to Sarah about condos in Tustin" | Runs the search, then an email draft (subject + body starting "Hi Sarah,") to copy |
+| "more like the second one" (after any results) | Recommendations for the second listing shown |
 
 Send `/new` to start a fresh agent session (requires `commands.ownerAllowFrom` to include your WhatsApp number). You can also chat in the browser with `pnpm openclaw dashboard`.
 
 ### From the terminal
 
 ```bash
+# orchestrator: the single entry point OpenClaw runs (from skills/orchestrator)
+node --experimental-strip-types scripts/orchestrate.ts --user test --message "Find me affordable homes in Pasadena and tell me whether prices are rising."
+
 # mls-integration: conversation (each run is one message)
 node --experimental-strip-types scripts/chat.ts --user test --message "Find homes in Irvine"
 node --experimental-strip-types scripts/search.ts --source sold --query "recent sales in Irvine"
@@ -370,9 +412,10 @@ cd skills/market-analytics && node --experimental-strip-types --test tests/*.tes
 cd skills/semantic-search  && venv/bin/python3 -m unittest discover -s tests && node --experimental-strip-types --test tests/search.test.ts
 cd skills/recommendations  && venv/bin/python3 -m unittest discover -s tests && node --experimental-strip-types --test tests/*.test.ts
 cd skills/rag-assistant    && venv/bin/python3 -m unittest discover -s tests
+cd skills/orchestrator     && node --experimental-strip-types --test tests/*.test.ts
 ```
 
-No test calls OpenAI: fake clients stand in for the API, so the tests cost nothing to run. Tests that need MySQL are skipped without `mls-integration/.env`, and tests that need a Python venv are skipped without one.
+No test calls OpenAI: fake clients stand in for the API, and the orchestrator's tests use fake agents, so the tests cost nothing to run. Tests that need MySQL are skipped without `mls-integration/.env`, and tests that need a Python venv are skipped without one.
 
 | Skill | Tests cover |
 |---|---|
@@ -382,6 +425,7 @@ No test calls OpenAI: fake clients stand in for the API, so the tests cost nothi
 | `semantic-search` | Listing text with missing fields; reusing unchanged embeddings; batching and order; cosine ranking; the JSON `similar.py` prints for every error; the user's text reaching Python as one safe argument; live MySQL: similarity order kept and sold listings dropped |
 | `recommendations` | Every price and sqft scoring tier; missing values; the target never recommended; comp price, above/below/in line, the ±5% edge, low confidence, no divide-by-zero; message wording; live MySQL: finding by MLS number and address, candidates active and in range, comp counts matching direct SQL, the full command end to end |
 | `rag-assistant` | Reading PDFs and text, chunk size and overlap, chunks labeled with their source, batching; cosine retrieval and `top_k`; the grounding rules in the prompt; the numbered, sourced context; an unrelated question skipping the chat model; every error path |
+| `orchestrator` | Routing for each of the five agents; 6 mixed-intent messages; the handbook example run in parallel (timed) and merged; market + knowledge and search + email; one agent failing without losing the rest; mixed requests getting results right away; follow-ups, "the second one", and memory across messages; resolving MLS numbers, positions, and addresses; email subject, greeting, and plain-text body; the command end to end with the real skills |
 
 ---
 
@@ -417,6 +461,16 @@ No test calls OpenAI: fake clients stand in for the API, so the tests cost nothi
 
 **The schema reference as a fourth RAG source.** `california_sold` uses RESO-standard names covered by the Trestle documentation, but `rets_property`'s core fields (`L_SystemPrice`, `L_Keyword2`, `LM_Int2_3`, ...) use IDX's own names. The handbook's schema table is indexed as `docs/schema_reference.md`, with each column on one line prefixed by its table name, so a chunk cut from the middle of the table still says which table it's from.
 
+**One entry point, routing in code.** The coordinator agent can only use the `orchestrator` skill, and the orchestrator decides which agents a message needs with keyword rules and a few tie-breakers. The same message always routes the same way, and the routing is covered by tests. Each agent in the handbook's registry is a function in `agents.ts` that runs its skill's existing command and returns its reply with an `ok` flag and the full data.
+
+**Generalizing the handbook's orchestrator.** The handbook's `classifyIntent` returns one intent, with `"mixed"` always meaning search + market. Here it returns a list of intents, so any combination runs in parallel. `Promise.allSettled` keeps the parts that worked if one agent fails, the email agent is wired in, and recommendations can refer to any listing from the last results ("the second one", "#3", an MLS number, or an address), not just the first.
+
+**Mixed requests answer right away.** When a search is part of a bigger request (with market stats or an email), it uses the one-shot search, which returns listings immediately, instead of the conversation that asks follow-up questions. A search on its own keeps the multi-turn conversation.
+
+**Orchestrator memory.** Each user's last intent and last listings shown are saved to `orchestrator/sessions/<user>.json` for 30 minutes, so short replies like "Under $1.2M" continue the search, and "more like the second one" knows which listing that is.
+
+**Future-dated sales are ignored.** Date windows only use sales that closed on or before today.
+
 **Inventory coverage.** `rets_property` only covers some areas. When it has no rows at all for a city, the report says the listings data doesn't cover it, instead of reporting 0 homes for sale.
 
 ---
@@ -433,3 +487,4 @@ No test calls OpenAI: fake clients stand in for the API, so the tests cost nothi
 | 6 | Semantic property search with OpenAI embeddings and cosine similarity | ✅ |
 | 7 | Hybrid recommendation engine with comp-validated price assessments | ✅ |
 | 8 | Document-aware RAG assistant for real estate terms and MLS fields | ✅ |
+| 9 | Multi-agent orchestrator: one entry point that routes and splits queries across all agents | ✅ |
