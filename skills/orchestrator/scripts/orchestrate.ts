@@ -218,7 +218,8 @@ if (isMain) {
     try {
         await main();
     } catch (err) {
-        out({ ok: false, error: (err as Error).message ?? String(err) });
+        console.error("Orchestration error:", err);
+        out({ ok: false, error: "Sorry, I hit an issue. Please try again." });
         process.exitCode = 1;
     }
 }
