@@ -70,12 +70,13 @@ The similarity score compares each listing with the target; higher means closer.
 
 ## Setup (once, from the terminal)
 
+`./scripts/setup.sh` (from the project root) creates the venv and installs the packages. By hand:
+
 ```bash
 cd {baseDir}
 python3 -m venv venv
 venv/bin/pip install -r requirements.txt
-npm install
 ```
 
-- The database login comes from `mls-integration/.env`. This skill needs no settings of its own.
+- The database login comes from the shared `skills/.env`. This skill needs no settings of its own.
 - Similarity uses `semantic-search/embeddings/listings.json`. Run `semantic-search`'s `build.py` first. Listings without an embedding are still scored, on price, bedrooms, city, and size only.

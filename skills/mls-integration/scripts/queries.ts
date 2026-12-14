@@ -130,7 +130,8 @@ function yesNoClause(clauses: string[], params: Param[], column: string, value: 
   }
 }
 
-function activeWhere(f: PropertyFilters): { where: string; params: Param[] } {
+// Exported so the email agent's listing alerts use exactly the same filters as the search.
+export function activeWhere(f: PropertyFilters): { where: string; params: Param[] } {
   const clauses = ["L_Status = ?"];
   const params: Param[] = ["Active"];
  

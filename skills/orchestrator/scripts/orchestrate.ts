@@ -1,9 +1,9 @@
-import { classifyIntent, type Intent } from "./intent.ts";
+import { classifyIntent, EMAIL_ADDRESS, NEW_LISTINGS, SELF, type Intent } from "./intent.ts";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {safeUserId} from "../../mls-integration/scripts/session.ts"
-import { describeAgent, listingIds, marketStatsAgent, propertySearchAgent, ragAgent, recommendationAgent, type AgentResult, } from "./agents.ts";
+import { describeAgent, listingIds, marketStatsAgent, propertySearchAgent, ragAgent, recommendationAgent, type AgentResult, emailApprovalAgent, emailTemplateAgent, type EmailKind} from "./agents.ts";
 import { emailDraftAgent } from "./email.ts";
 import { formatCombinedResponse } from "./combine.ts";
 import { parseArgs } from "node:util";
@@ -29,6 +29,8 @@ export type Agents = {
     recommend: (listing: string) => Promise<AgentResult>;
     market: (query: string) => Promise<AgentResult>;
     knowledge: (query: string) => Promise<AgentResult>;
+    emailDraft: (kind: EmailKind, query: string, userId: string, listing?: string) => Promise<AgentResult>;
+    approval: (message: string, userId: string) => Promise<AgentResult>;
 };
 
 const REAL_AGENTS: Agents = {
@@ -37,6 +39,8 @@ const REAL_AGENTS: Agents = {
     recommend: recommendationAgent,
     market: marketStatsAgent,
     knowledge: ragAgent,
+    emailDraft: emailTemplateAgent,
+    approval: emailApprovalAgent,
 };
 
 const SKILL_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -107,6 +111,30 @@ export function resolveListing(query: string, lastListings: string[]): string | 
 
 }
 
+// "a summary of 350 S Fairway Dr", "details on 12 Oak St": an address to summarize
+const SUMMARY_ADDRESS = /\b(?:summary of|details (?:on|for|of|about)|info (?:on|about))\s+(\d+\s+[^?!,]+?)(?=\s+to\s|\s*[?!.,]|\s*$)/i;
+
+export type EmailPlan =
+    | { kind: EmailKind; listing?: string }
+    | { ask: string };
+
+const SIMILAR = /\b(like|similar|comparable|resembl\w*)\b/i;
+const WHICH_HOME = "Which home? Send its MLS number or address, or say 'the first one' after a search.";
+
+// Which email template a request with an address (or "to me") wants. null: none fits, so the
+// text-only draft is used instead.
+export function planEmail(query: string, intents: Intent[], lastListings: string[]): EmailPlan | null {
+    if (intents.includes("market")) return { kind: "market-report" };
+    if (NEW_LISTINGS.test(query)) return { kind: "listing-alert" };
+    const found = query.match(SUMMARY_ADDRESS)?.[1] ?? resolveListing(query, lastListings);
+    // "...like 350 S Fairway Dr to me": the address stops before " to <recipient>"
+    const listing = found?.replace(/\s+to\s+(me|myself|my\b|\S+@\S+).*$/i, "").trim() || null;
+    // "homes like the second one" is a digest; a bare "MLS# 123" (also a recommend pattern) is a summary
+    if (intents.includes("recommend") && SIMILAR.test(query)) return listing ? { kind: "digest", listing } : { ask: WHICH_HOME };
+    if (listing) return { kind: "property-summary", listing };
+    return null;
+}
+
 export async function orchestrate(query: string, userId: string, agents: Agents = REAL_AGENTS): Promise<OrchestratorResponse> {
     const session = loadSession(userId)
     const {intents, mixed} = await classifyIntent(query, session.lastIntent)
@@ -114,6 +142,26 @@ export async function orchestrate(query: string, userId: string, agents: Agents 
     if (intents.length === 0) {
         return {intents: [], mixed: false, results: [], 
             message: "I'm not sure how to help with that. Try asking about homes, a market, or a real estate term."
+        }
+    }
+
+    if (intents.includes("approval")) {
+        const result = await agents.approval(query, userId);
+        return { intents, mixed: false, message: result.message, results: [result]};
+    }
+
+    // An email with an address (or "to me"): a real draft from one of email-agent's templates, waiting
+    // for approval. "Email the Pasadena market report to sarah@example.com", "Email me homes like the
+    // second one", "Email a summary of the first one to me", "Email me new listings for condos in Irvine".
+    if (intents.includes("email") && (EMAIL_ADDRESS.test(query) || SELF.test(query))) {
+        const plan = planEmail(query, intents, session.lastListings);
+        if (plan && "ask" in plan) {
+            const result: AgentResult = { agent: "email", ok: true, message: plan.ask };
+            return { intents: ["email"], mixed: false, message: plan.ask, results: [result] };
+        }
+        if (plan) {
+            const result = await agents.emailDraft(plan.kind, query, userId, plan.listing);
+            return { intents: ["email"], mixed: false, message: result.message, results: [result] };
         }
     }
 

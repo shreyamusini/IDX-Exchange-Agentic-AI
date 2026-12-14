@@ -41,8 +41,9 @@ def main() -> int:
     k = max(1, min(args.top, 50))
 
     load_dotenv(SKILL_DIR / ".env")
+    load_dotenv(SKILL_DIR.parent / ".env")   # skills/.env, the shared settings file
     if not os.environ.get("OPENAI_API_KEY"):
-        return fail("OPENAI_API_KEY is missing from semantic-search/.env")
+        return fail("OPENAI_API_KEY is missing from skills/.env")
     if not OUT.exists():
         return fail("No embeddings yet. Run build.py first.")
 

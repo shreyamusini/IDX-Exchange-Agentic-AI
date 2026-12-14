@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# Installs the skills into OpenClaw and restarts the gateway. Run it after any code change.
+#   1. runs every skill's tests (stops if any fail)
+#   2. copies skills/ (code, indexes, and skills/.env) to OpenClaw's skills folder,
+#      leaving out node_modules, venvs, and per-user data (sessions, drafts, saved searches)
+#   3. installs npm packages and Python venvs in the copy
+#   4. makes orchestrator the agent's only skill, sets the WhatsApp reply settings,
+#      and restarts the gateway
+#   5. runs check.sh on the copy
+#
+# Usage:  ./scripts/deploy.sh               normal deploy
+#         ./scripts/deploy.sh --skip-tests  deploy without running the tests first
+# The destination is OPENCLAW_SKILLS_DIR in scripts/lib.sh.
+set -euo pipefail
+source "$(dirname "$0")/lib.sh"
+
+SKIP_TESTS=0
+for arg in "$@"; do
+  case "$arg" in
+    --skip-tests) SKIP_TESTS=1 ;;
+    -h|--help) sed -n '2,13p' "$0"; exit 0 ;;
+    *) die "Unknown option: $arg (try --help)" ;;
+  esac
+done
+
+[ -f "$SKILLS_DIR/.env" ] || die "skills/.env is missing. Run ./scripts/setup.sh first."
+[ -d "$SKILLS_DIR/node_modules" ] || die "npm packages aren't installed. Run ./scripts/setup.sh first."
+
+if [ "$SKIP_TESTS" = 0 ]; then
+  step "Running tests"
+  "$ROOT/scripts/test-all.sh" || die "Tests failed, so nothing was deployed. Fix them, or run with --skip-tests."
+fi
+
+step "Copying skills to $OPENCLAW_SKILLS_DIR"
+mkdir -p "$OPENCLAW_SKILLS_DIR"
+# A skill's own .env overrides skills/.env, so an old one left in the copy would win over
+# your current settings. Move any aside (outside the skills folder) instead of deleting them.
+for s in $SKILLS; do
+  if [ -f "$OPENCLAW_SKILLS_DIR/$s/.env" ]; then
+    backup="$(dirname "$OPENCLAW_SKILLS_DIR")/old-skill-env-backup"
+    mkdir -p "$backup"
+    mv "$OPENCLAW_SKILLS_DIR/$s/.env" "$backup/$s.env"
+    warn "Moved the old $s/.env out of the way, to $backup/$s.env"
+  fi
+done
+rsync -a \
+  --exclude node_modules --exclude venv --exclude __pycache__ --exclude .DS_Store \
+  --exclude sessions --exclude drafts --exclude saved-searches \
+  --exclude '/*/.env' --exclude '*.env.bak' \
+  "$SKILLS_DIR/" "$OPENCLAW_SKILLS_DIR/"
+ok "Copied code, indexes, and skills/.env"
+
+# Since the switch to one shared skills/node_modules, each skill's own node_modules,
+# package-lock.json, and tsconfig.json are no longer used. Point them out so they can be removed.
+leftovers=""
+for s in $SKILLS; do
+  for f in node_modules package-lock.json tsconfig.json; do
+    [ -e "$OPENCLAW_SKILLS_DIR/$s/$f" ] && leftovers="$leftovers $s/$f"
+  done
+done
+[ -z "$leftovers" ] || warn "No longer used in the copy (safe to move to the Trash):$leftovers"
+
+step "Installing packages in the copy"
+(cd "$OPENCLAW_SKILLS_DIR" && npm install --omit=dev --no-audit --no-fund --silent)
+ok "npm packages installed"
+for s in $PYTHON_SKILLS; do make_venv "$OPENCLAW_SKILLS_DIR/$s"; done
+
+step "OpenClaw settings"
+if [ -d "$OPENCLAW_DIR" ] && command -v pnpm >/dev/null; then
+  oc() { (cd "$OPENCLAW_DIR" && pnpm --silent openclaw "$@" >/dev/null); }
+  oc config set agents.entries.coordinator.skills '["orchestrator"]' && ok "orchestrator is the agent's only skill"
+  oc config set channels.whatsapp.streaming.chunkMode newline && ok "Long WhatsApp replies split at line breaks"
+  oc config set agents.defaults.typingMode instant && ok "Typing indicator starts right away"
+  oc gateway restart && ok "Gateway restarted"
+else
+  warn "OpenClaw isn't at $OPENCLAW_DIR (or pnpm is missing), so these weren't set. Run them in your OpenClaw folder:"
+  echo "      pnpm openclaw config set agents.entries.coordinator.skills '[\"orchestrator\"]'"
+  echo "      pnpm openclaw config set channels.whatsapp.streaming.chunkMode newline"
+  echo "      pnpm openclaw config set agents.defaults.typingMode instant"
+  echo "      pnpm openclaw gateway restart"
+fi
+
+step "Checking the deployed copy"
+sleep 2   # give the gateway a moment to start listening
+"$ROOT/scripts/check.sh" --deployed || die "Deployed, but the check found problems (see above)."
+
+printf '\n%s✔ Deployed.%s Send /new on WhatsApp so the agent loads the updated skills.\n' "$GREEN" "$RESET"

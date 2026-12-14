@@ -22,6 +22,7 @@ TYPE_LABELS = {
 def load_settings():
     load_dotenv(SKILL_DIR.parent / "mls-integration" / ".env")
     load_dotenv(SKILL_DIR / ".env")
+    load_dotenv(SKILL_DIR.parent / ".env")   # skills/.env, the shared settings file
 
 def fetch_active_listings():
     conn = mysql.connector.connect(

@@ -80,6 +80,7 @@ def save_index(chunks: list[dict], path:Path):
 
 def main() -> int:
     load_dotenv(SKILL_DIR/".env")
+    load_dotenv(SKILL_DIR.parent / ".env")   # skills/.env, the shared settings file
     docs = load_documents(DOCS_DIR)
     if not docs:
         print("No documents in docs/")

@@ -7,7 +7,7 @@ A WhatsApp real estate assistant built on [OpenClaw](https://github.com/openclaw
 - **Recommend similar homes** to one the user likes, with a price check against recent sales
 - **Answer market questions** like "Is now a good time to buy in San Diego?" with numbers from closed sales
 - **Explain terms and data fields** like "What does DOM mean?" from source documents, with citations
-- **Draft client emails** that summarize homes and market data
+- **Email reports and listings**: a weekly market report, a property summary with photos and comps, a recommendation digest, and new-listing alerts for a saved search. Every email is drafted and previewed first, and sent only after the user replies *send*
 - **Handle mixed requests** like "Find me affordable homes in Pasadena and tell me whether prices are rising." by running several agents in parallel and merging their answers
 
 ```
@@ -67,6 +67,35 @@ mls-integration  semantic-search  recommendations  market-analytics   rag-assist
 | "What *is* a list-to-close ratio?" | `knowledge` | `ragAgent` (`rag-assistant`) |
 | "Draft an email to Sarah about condos in Tustin" | `search` + `email` | `propertySearchAgent`, then `emailDraftAgent` |
 | "Find me affordable homes in Pasadena and tell me whether prices are rising." | `search` + `market` | both, in parallel, merged into one reply |
+| "Email the Pasadena market report to me", "Email me homes like the second one" | `email` with an address or "me" | `email-agent`: a draft and preview, waiting for approval |
+| "send", "yes, send it", "cancel" (the whole message) | `approval` | `email-agent`: sends or discards the pending draft |
+
+### WhatsApp layer (Week 10)
+
+```
+WhatsApp message ─▶ OpenClaw WhatsApp channel (the message handler)
+                      ├─ typing indicator while the agent works (agents.defaults.typingMode)
+                      ├─ coordinator runs orchestrate.ts --user <sender> --message <text>
+                      ├─ on an unexpected error: "Sorry, I hit an issue. Please try again."
+                      │    (the real error goes to the gateway log)
+                      └─ reply sent in WhatsApp formatting (*bold*, emoji cards),
+                         split at line breaks so a card is never cut in half
+```
+
+### email-agent (Week 11)
+
+```
+"Email the Pasadena market report to me"
+   orchestrator ─▶ email.ts --action draft --kind market-report
+                     template (california_sold / rets_property) ─▶ subject + HTML + text
+                     draftEmail() ─▶ drafts/<id>.json  status: pending_approval
+                 ◀─ preview: To, Subject, the report, "Reply *send* to send it, or *cancel*"
+"send"  (the whole message)
+   orchestrator ─▶ email.ts --action send --message "send"
+                     sendApprovedEmail(): approval words, same user, still pending, not expired,
+                     valid address ─▶ nodemailer (Gmail) ─▶ status: sent
+                 ◀─ "✅ Sent to …"
+```
 
 ### orchestrator (Week 9)
 
@@ -144,16 +173,18 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the original Week 1 workf
 | `recommendations` | `skills/recommendations/` | Given a listing the user likes, finds the 5 most similar active listings and checks each price against recent comparable sales. |
 | `rag-assistant` | `skills/rag-assistant/` | Answers what real estate terms, MLS fields, and table columns mean, from indexed source documents, with citations. |
 | `orchestrator` | `skills/orchestrator/` | The single entry point. Classifies each message, routes it to one or several of the agents above, and returns one combined reply or an email draft. |
+| `email-agent` | `skills/email-agent/` | Drafts emails from four templates (market report, property summary, recommendation digest, listing alert) and sends them only after the user approves. |
 
-**Shared code.** Several skills reuse each other's code instead of copying it, so all seven folders must sit side by side in `skills/`:
+**Shared code.** Several skills reuse each other's code instead of copying it, so all eight folders must sit side by side in `skills/`:
 
 | Skill | Uses |
 |---|---|
 | `mls-integration` | the parser from `property_search` |
-| `market-analytics` | the parser, and `mls-integration`'s database connection (`db.ts` and its `.env`) |
+| `market-analytics` | the parser, and `mls-integration`'s database connection (`db.ts`) |
 | `semantic-search` | `mls-integration`'s database connection, column list, and property cards |
 | `recommendations` | `mls-integration`'s connection and cards, `market-analytics`' date windows, and `semantic-search`'s saved embeddings |
 | `orchestrator` | runs every other skill's command, and uses the parser and `mls-integration`'s safe user IDs |
+| `email-agent` | `market-analytics`' reports and city list, `recommendations`' search, scoring, and price checks, `mls-integration`'s connection, filters, and cards, and the parser |
 
 The coordinator agent's skill allowlist contains only `orchestrator`, so every message goes through its routing. The other skills stay installed and are run by the orchestrator.
 
@@ -165,8 +196,17 @@ The coordinator agent's skill allowlist contains only `orchestrator`, so every m
 .
 ├── README.md
 ├── docs/
-│   └── ARCHITECTURE.md                  Week 1 workflow diagram
+│   └── ARCHITECTURE.md                  Week 1 workflow diagram (the original plan)
+├── scripts/
+│   ├── setup.sh                         One-time setup: packages, venvs, indexes
+│   ├── check.sh                         Preflight check with a fix for each problem
+│   ├── test-all.sh                      Every skill's tests, one summary
+│   ├── deploy.sh                        Install into OpenClaw and restart the gateway
+│   └── lib.sh                           Shared settings (OpenClaw locations) and helpers
 └── skills/
+    ├── .env.example                     Every setting, with placeholder values (copy to .env)
+    ├── package.json                     npm workspaces: one install for every skill
+    ├── tsconfig.json                    One TypeScript config for every skill
     ├── property_search/                 Week 2: natural-language parser
     │   ├── SKILL.md
     │   ├── scripts/
@@ -220,18 +260,33 @@ The coordinator agent's skill allowlist contains only `orchestrator`, so every m
     │   │   ├── build_index.py           Reads docs, chunks, embeds, saves the index
     │   │   └── ask.py                   Retrieves the best chunks and writes a grounded answer
     │   └── tests/                       33 tests
-    └── orchestrator/                    Week 9: single entry point and multi-agent routing
+    ├── orchestrator/                    Weeks 9–10: single entry point, multi-agent routing, WhatsApp replies
+    │   ├── SKILL.md
+    │   ├── scripts/
+    │   │   ├── intent.ts                classifyIntent(): keyword rules and tie-breakers → intents
+    │   │   ├── agents.ts                The agent registry: one function per agent, each runs its skill
+    │   │   ├── email.ts                 emailDraftAgent(): copy-only draft when there's no address
+    │   │   ├── combine.ts               formatCombinedResponse(): one reply with a section per agent
+    │   │   └── orchestrate.ts           orchestrate(), planEmail(), session memory, resolveListing, entry point
+    │   └── tests/                       101 tests
+    └── email-agent/                     Week 11: email drafts with a human approval gate
         ├── SKILL.md
         ├── scripts/
-        │   ├── intent.ts                classifyIntent(): keyword rules and tie-breakers → intents
-        │   ├── agents.ts                The agent registry: one function per agent, each runs its skill
-        │   ├── email.ts                 emailDraftAgent(): subject and plain-text body from the results
-        │   ├── combine.ts               formatCombinedResponse(): one reply with a section per agent
-        │   └── orchestrate.ts           orchestrate(), session memory, resolveListing, command entry point
-        └── tests/                       71 tests
+        │   ├── guardrails.ts            50-row limit, address check, secret redaction, what counts as approval
+        │   ├── draft.ts                 Draft store: one JSON file per draft, status, 24-hour expiry
+        │   ├── mailer.ts                draftEmail() never sends; sendApprovedEmail() only after every check passes
+        │   ├── savedSearches.ts         Saved searches for listing alerts, with the last date emailed
+        │   ├── email.ts                 Entry point: draft, send, cancel, list
+        │   └── templates/
+        │       ├── marketReport.ts      Weekly market report from california_sold
+        │       ├── propertySummary.ts   Address, photos, price, price check, recent comps
+        │       ├── recommendationDigest.ts  The 5 homes most like a listing, with price checks
+        │       ├── listingAlert.ts      New listings for a saved search since the last alert
+        │       └── common.ts            Listing cards, photo links, HTML escaping
+        └── tests/                       91 tests
 ```
 
-Not committed: `.env` files, `node_modules/`, `venv/`, `__pycache__/`, `skills/mls-integration/sessions/` and `skills/orchestrator/sessions/` (saved conversations), `skills/semantic-search/embeddings/`, and `skills/rag-assistant/index/`. The last two are rebuilt by `build.py` and `build_index.py`.
+Not committed: `skills/.env` (and any other `.env`), `node_modules/`, `venv/`, `__pycache__/`, `skills/mls-integration/sessions/` and `skills/orchestrator/sessions/` (saved conversations), `skills/email-agent/drafts/` and `skills/email-agent/saved-searches/` (they contain email addresses), `skills/semantic-search/embeddings/`, and `skills/rag-assistant/index/`. The last two are rebuilt by `build.py` and `build_index.py`.
 
 ---
 
@@ -239,14 +294,16 @@ Not committed: `.env` files, `node_modules/`, `venv/`, `__pycache__/`, `skills/m
 
 | Component | Tool |
 |---|---|
-| Agent framework | OpenClaw 2026.9.5, built from source with pnpm |
+| Agent framework | OpenClaw 2026.10.8, built from source with pnpm |
 | Routing | `orchestrator` skill in TypeScript: rule-based intent classification, parallel agents with `Promise.allSettled` |
 | Agent model | OpenAI `gpt-6-luna` |
-| Channel | WhatsApp (linked device via QR code) |
+| Channel | WhatsApp (linked device via QR code), replies split at line breaks |
+| Email | `nodemailer` over Gmail SMTP with an app password; HTML plus a plain-text version |
 | Database | MySQL `idx_exchange` with `rets_property` (active listings) and `california_sold` (sold homes) |
-| Database and formatting skills | TypeScript run directly with Node 22+ (`--experimental-strip-types`) and `mysql2` |
+| Database and formatting skills | TypeScript run directly with Node 22+ (`--experimental-strip-types`) and `mysql2`; npm workspaces |
+| Setup and deploy | Bash scripts in `scripts/` (work with macOS's built-in bash) |
 | Embeddings and similarity | Python 3 with `openai`, `numpy`, `python-dotenv`; embeddings from `text-embedding-3-small` |
-| RAG answers | OpenAI chat model (`CHAT_MODEL` in `rag-assistant/.env`, default `gpt-6-luna`); `pypdf` for reading PDFs |
+| RAG answers | OpenAI chat model (`CHAT_MODEL` in `skills/.env`, default `gpt-6-luna`); `pypdf` for reading PDFs |
 
 ---
 
@@ -276,66 +333,45 @@ SELECT COUNT(*) FROM rets_property;
 SELECT COUNT(*) FROM california_sold;
 ```
 
-### 3. Settings files
+### 3. Settings
 
-The gateway doesn't see your terminal's environment variables, so each skill reads its own `.env` file. None of them are committed.
+Every skill reads one shared settings file, `skills/.env`, which is never committed. `skills/.env.example` lists every setting with placeholder values:
 
-| File | Contents | Used by |
-|---|---|---|
-| `mls-integration/.env` | `MYSQL_HOST`, `MYSQL_USER`, `MYSQL_PASSWORD`, `MYSQL_DATABASE` | every skill that reads the database |
-| `semantic-search/.env` | `OPENAI_API_KEY` | `build.py`, `similar.py` |
-| `rag-assistant/.env` | `OPENAI_API_KEY`, optional `CHAT_MODEL` | `build_index.py`, `ask.py` |
-
-```
-MYSQL_HOST=localhost
-MYSQL_USER=idx_user
-MYSQL_PASSWORD=your_password
-MYSQL_DATABASE=idx_exchange
-```
-
-### 4. Install the skills
-
-Copy the skill folders into the agent's workspace, keeping the folder names. Leave out `venv` and `node_modules`: a Python venv only works in the folder where it was created, so each one is made fresh in the new location.
+| Setting | Used by |
+|---|---|
+| `MYSQL_HOST`, `MYSQL_USER`, `MYSQL_PASSWORD`, `MYSQL_DATABASE` | every skill that reads the database |
+| `OPENAI_API_KEY` | `semantic-search` (listing embeddings), `rag-assistant` (answers) |
+| `CHAT_MODEL` (optional, default `gpt-6-luna`) | `rag-assistant` |
+| `EMAIL_USER`, `EMAIL_PASSWORD` (a Gmail app password) | `email-agent` |
+| `MY_EMAIL` (optional: where "email it to me" goes) | `email-agent` |
 
 ```bash
-cd skills
-rsync -a --exclude venv --exclude node_modules --exclude __pycache__ \
-  property_search mls-integration market-analytics semantic-search recommendations rag-assistant orchestrator \
-  ~/.openclaw/workspace/coordinator/skills/
-cd ~/.openclaw/workspace/coordinator/skills
+cp skills/.env.example skills/.env    # then fill in your values
 ```
 
-Then install each skill's packages:
+A skill can still have its own `.env`, which overrides the shared file for that skill only.
+
+### 4. Install, test, and deploy
+
+Four scripts in `scripts/` do the rest. Each prints what it's doing, stops with a clear message if something is missing, and explains its options with `--help`.
 
 ```bash
-(cd mls-integration && npm install)
-(cd orchestrator && npm install)
-
-# Python skills: one venv each
-for s in semantic-search recommendations rag-assistant; do
-  (cd $s && python3 -m venv venv && venv/bin/pip install -r requirements.txt)
-done
-(cd semantic-search && npm install)
-(cd recommendations && npm install)
+./scripts/setup.sh       # npm packages for every skill, the 3 Python venvs, and both indexes
+./scripts/check.sh       # is everything ready? tools, settings, packages, MySQL, disk space, gateway
+./scripts/test-all.sh    # every skill's tests, one summary
+./scripts/deploy.sh      # copy the skills into OpenClaw, install there, configure, restart the gateway
 ```
 
-Build the two indexes. Each is a one-time run, repeated when the data or documents change:
+| Script | What it does |
+|---|---|
+| `setup.sh` | Checks Node 22.6+ and Python 3; creates `skills/.env` from the example if it's missing (and won't continue while it still has placeholder values); runs one `npm install` for every skill; creates the venvs for `semantic-search`, `recommendations`, and `rag-assistant`; builds the listing embeddings and the RAG index if they don't exist yet (`--rebuild-indexes` refreshes them) |
+| `check.sh` | Shows ✔ / ! / ✘ with a fix for each problem: tools, every setting (by name, never the value), packages, venvs, indexes, MySQL (with both tables' row counts), free disk space, and the gateway. `--deployed` checks the copy OpenClaw runs |
+| `test-all.sh` | Warns if MySQL is down, runs every skill's tests, and prints one line per skill; for failures it shows only the failing tests |
+| `deploy.sh` | Runs the tests (stops if any fail; `--skip-tests` to skip), copies `skills/` with its indexes and `.env` to `~/.openclaw/workspace/coordinator/skills` (leaving out `node_modules`, venvs, and saved sessions, drafts, and searches), installs packages and venvs there, makes `orchestrator` the agent's only skill, sets the WhatsApp reply settings, restarts the gateway, and runs `check.sh --deployed` |
 
-```bash
-(cd semantic-search && venv/bin/python3 scripts/build.py)        # embeds active listings; later runs only embed changes
-(cd rag-assistant && venv/bin/python3 scripts/build_index.py)    # embeds the documents in docs/
-```
+After any code change, `./scripts/deploy.sh` puts it live. Then send `/new` on WhatsApp so the agent loads the updated skills.
 
-Make the orchestrator the coordinator's only skill, then restart and confirm:
-
-```bash
-cd ~/openclaw
-pnpm openclaw config set agents.entries.coordinator.skills '["orchestrator"]'
-pnpm openclaw gateway restart
-pnpm openclaw skills check --agent coordinator
-```
-
-`orchestrator` should be listed as visible to the model. Then send `/new` on WhatsApp to start a session that uses it.
+The OpenClaw locations are settings at the top of `scripts/lib.sh` (`OPENCLAW_SKILLS_DIR`, `OPENCLAW_DIR`), so deploying to another machine or folder only changes those lines.
 
 ---
 
@@ -367,6 +403,13 @@ pnpm openclaw skills check --agent coordinator
 | "What does DOM mean, and how fast are homes selling in Irvine?" | Two sections: the Irvine market report, and the definition |
 | "Draft an email to Sarah about condos in Tustin" | Runs the search, then an email draft (subject + body starting "Hi Sarah,") to copy |
 | "more like the second one" (after any results) | Recommendations for the second listing shown |
+| "Email the Pasadena market report to sarah@example.com", "...to my email" | Email draft preview: To, Subject, and the report. Nothing is sent yet |
+| "Email a summary of the first one to me" | Draft: the listing's photos, price, details, price check, and recent comps |
+| "Email me homes like the second one" | Draft: the 5 most similar homes, each with a price check |
+| "Email me new listings for 3 bed condos in Irvine under 900k" | Draft: listings since the last alert for that saved search, or "No new listings" |
+| "send" / "yes, send it" | Sends the pending draft: "✅ Sent to …" |
+| "ok", "looks good" | Not an approval: "Not sent: reply *send* to approve this email." |
+| "cancel" / "don't send" | Discards the draft. Nothing is sent |
 
 Send `/new` to start a fresh agent session (requires `commands.ownerAllowFrom` to include your WhatsApp number). You can also chat in the browser with `pnpm openclaw dashboard`.
 
@@ -395,6 +438,14 @@ node --experimental-strip-types scripts/recommend.ts --listing "350 S Fairway Dr
 # rag-assistant
 venv/bin/python3 scripts/ask.py --question "What is a list-to-close ratio?"
 
+# email-agent: draft (never sends), then send only with an approval
+node --experimental-strip-types scripts/email.ts --action draft --kind market-report --query "Pasadena market report" --to me --user test
+node --experimental-strip-types scripts/email.ts --action draft --kind property-summary --listing "1179422070" --to me --user test
+node --experimental-strip-types scripts/email.ts --action draft --kind listing-alert --query "3 bed condos in Irvine under 900k" --to me --user test
+node --experimental-strip-types scripts/email.ts --action list --user test
+node --experimental-strip-types scripts/email.ts --action send --user test --message "send"
+node --experimental-strip-types scripts/email.ts --action cancel --user test
+
 # Parser only (from skills/mls-integration)
 node --experimental-strip-types ../property_search/scripts/parse.ts "3 bed condos in Irvine under 1.5M with a pool"
 ```
@@ -406,16 +457,12 @@ Run each from its own skill folder.
 ## Tests
 
 ```bash
-cd skills/property_search  && node --experimental-strip-types --test tests/parser.test.ts
-cd skills/mls-integration  && node --experimental-strip-types --test tests/*.test.ts
-cd skills/market-analytics && node --experimental-strip-types --test tests/*.test.ts
-cd skills/semantic-search  && venv/bin/python3 -m unittest discover -s tests && node --experimental-strip-types --test tests/search.test.ts
-cd skills/recommendations  && venv/bin/python3 -m unittest discover -s tests && node --experimental-strip-types --test tests/*.test.ts
-cd skills/rag-assistant    && venv/bin/python3 -m unittest discover -s tests
-cd skills/orchestrator     && node --experimental-strip-types --test tests/*.test.ts
+./scripts/test-all.sh                  # every skill, one summary
+./scripts/test-all.sh email-agent      # only the skills named
+cd skills/email-agent && npm test      # one skill (Python skills run their Python tests too)
 ```
 
-No test calls OpenAI: fake clients stand in for the API, and the orchestrator's tests use fake agents, so the tests cost nothing to run. Tests that need MySQL are skipped without `mls-integration/.env`, and tests that need a Python venv are skipped without one.
+No test calls OpenAI or sends an email: fake clients stand in for the API, the orchestrator's tests use fake agents, and the email tests use a fake mailer that records what would have been sent, so the tests cost nothing to run. Tests that need MySQL are skipped without `skills/.env`, and tests that need a Python venv are skipped without one.
 
 | Skill | Tests cover |
 |---|---|
@@ -425,7 +472,8 @@ No test calls OpenAI: fake clients stand in for the API, and the orchestrator's 
 | `semantic-search` | Listing text with missing fields; reusing unchanged embeddings; batching and order; cosine ranking; the JSON `similar.py` prints for every error; the user's text reaching Python as one safe argument; live MySQL: similarity order kept and sold listings dropped |
 | `recommendations` | Every price and sqft scoring tier; missing values; the target never recommended; comp price, above/below/in line, the ±5% edge, low confidence, no divide-by-zero; message wording; live MySQL: finding by MLS number and address, candidates active and in range, comp counts matching direct SQL, the full command end to end |
 | `rag-assistant` | Reading PDFs and text, chunk size and overlap, chunks labeled with their source, batching; cosine retrieval and `top_k`; the grounding rules in the prompt; the numbered, sourced context; an unrelated question skipping the chat model; every error path |
-| `orchestrator` | Routing for each of the five agents; 6 mixed-intent messages; the handbook example run in parallel (timed) and merged; market + knowledge and search + email; one agent failing without losing the rest; mixed requests getting results right away; follow-ups, "the second one", and memory across messages; resolving MLS numbers, positions, and addresses; email subject, greeting, and plain-text body; the command end to end with the real skills |
+| `orchestrator` | Routing for each of the five agents; 6 mixed-intent messages; the handbook example run in parallel (timed) and merged; market + knowledge and search + email; one agent failing without losing the rest; mixed requests getting results right away; follow-ups, "the second one", and memory across messages; resolving MLS numbers, positions, and addresses; email subject, greeting, and plain-text body; the command end to end with the real skills; "send" and "cancel" going only to the email agent with the user's exact words; "send me listings" and "send it tomorrow" never counting as approvals; which email template each request gets |
+| `email-agent` | **Safety guardrails:** drafting never sends; no send without a clear approval; no double sends; cancelled and expired drafts can't be sent; one user can't approve another's draft; invalid addresses and `Bcc:` tricks rejected; draft ids can't leave the drafts folder; passwords never appear in errors; at most 50 rows. **Templates:** every section filled from sample data, HTML escaped, only plain `https` photo links, "not financial advice" and "not an appraisal" notes; saved searches and listing-alert dates; finding the city and "to me" |
 
 ---
 
@@ -471,6 +519,22 @@ No test calls OpenAI: fake clients stand in for the API, and the orchestrator's 
 
 **Future-dated sales are ignored.** Date windows only use sales that closed on or before today.
 
+**The WhatsApp layer is OpenClaw's channel.** The handbook's `onWhatsAppMessage` handler is what OpenClaw's WhatsApp channel already does: it shows the typing indicator, runs the coordinator, and sends the reply. The orchestrator returns WhatsApp-ready text (cards with `*bold*` and emoji), long replies are split at line breaks so a card is never cut in half, and an unexpected error becomes "Sorry, I hit an issue. Please try again." while the real error goes to the log.
+
+**Emails are never sent without approval, enforced in code.** An email request only creates a draft and shows a preview. `sendApprovedEmail()` takes a draft id, not an email, so only a saved draft can be sent, and it refuses unless the user's own reply is a clear approval, the draft belongs to the same user, is still pending, is less than 24 hours old, and has a valid address. A sent or cancelled draft can't be sent again, and a failed send leaves the draft pending so it can be retried.
+
+**Approval is its own message.** "send" only counts when it's the whole message, so "send me homes in Irvine" or "send it and find homes in Irvine" never sends an email. The orchestrator passes the user's exact words along, and the email agent checks them again, so the approval is checked twice by separate code.
+
+**Secrets and data limits.** Email and database passwords and API keys are replaced with `***` in any error before it's shown or logged. Every email query is capped at 50 rows: 10 listings per alert, 5 comps, 5 recommendations.
+
+**Safe HTML emails.** Everything from the database is HTML-escaped, photo links are used only if they're plain `http(s)` URLs, and styles are inline because Gmail removes `<style>` blocks. Each email also has a plain-text version, which is also the WhatsApp preview.
+
+**Listing alerts only move forward when sent.** A listing alert saves its search and remembers the date of the last alert. That date only changes once the alert is actually sent, so cancelling one doesn't skip any listings. The first alert covers the last week of the data, since the data is an export that ends in September 2026.
+
+**"To me" comes from settings.** "Email it to me" uses `MY_EMAIL` from `skills/.env`, never an address guessed from the message, and the preview shows the real address before the user approves. The report's city is found anywhere in the message by matching the cities in `california_sold`, so "the Pasadena report" works without "in Pasadena".
+
+**One settings file, one install, one command to deploy.** All the settings live in `skills/.env`, so a password changes in one place, and `skills/.env.example` shows exactly what to fill in. npm workspaces install every skill's packages into one `skills/node_modules` while each skill keeps its own `package.json` and `npm test`. The scripts replace the manual setup: `check.sh` catches the usual reasons the bot stops answering (MySQL not running, a full disk, the gateway down, a missing setting), and `deploy.sh` copies, installs, configures, and restarts in one step.
+
 **Inventory coverage.** `rets_property` only covers some areas. When it has no rows at all for a city, the report says the listings data doesn't cover it, instead of reporting 0 homes for sale.
 
 ---
@@ -488,3 +552,5 @@ No test calls OpenAI: fake clients stand in for the API, and the orchestrator's 
 | 7 | Hybrid recommendation engine with comp-validated price assessments | ✅ |
 | 8 | Document-aware RAG assistant for real estate terms and MLS fields | ✅ |
 | 9 | Multi-agent orchestrator: one entry point that routes and splits queries across all agents | ✅ |
+| 10 | WhatsApp communication layer: typing indicator, friendly error fallback, clean formatted replies | ✅ |
+| 11 | Email workflows with a draft-then-approve gate: market report, property summary, digest, listing alerts | ✅ |

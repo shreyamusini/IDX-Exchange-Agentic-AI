@@ -33,6 +33,8 @@ function fakeAgents(delayMs = 0, overrides: Partial<Agents> = {}) {
     recommend: async (listing) => { calls.push(`recommend:${listing}`); await wait(); return { agent: "recommend", ok: true, message: `🏡 homes like ${listing}`, data: { results: [{ listing: { id: "444" } }] } }; },
     market: async () => { calls.push("market"); await wait(); return { agent: "market", ok: true, message: "📊 *Pasadena market*", data: { area: "Pasadena" } }; },
     knowledge: async () => { calls.push("knowledge"); await wait(); return { agent: "knowledge", ok: true, message: "DOM means Days on Market. (Sources: Primer)" }; },
+    emailDraft: async (kind, q, user, listing) => { calls.push(`emailDraft:${kind}:${user}${listing ? `:${listing}` : ""}`); await wait(); return { agent: "email", ok: true, message: "📧 *Email draft* (not sent yet)\nReply *send* to send it, or *cancel* to discard it." }; },
+    approval: async (m, user) => { calls.push(`approval:${user}:${m}`); await wait(); return { agent: "approval", ok: true, message: "✅ Sent to sarah@example.com." }; },
     ...overrides,
   };
   return { agents, calls };
@@ -202,4 +204,102 @@ test("a damaged session file starts fresh instead of crashing", async () => {
   writeFileSync(path.join(SESSIONS_DIR, `${user}.json`), "{not json");
   assert.deepEqual(loadSession(user).lastListings, []);
   assert.ok(existsSync(path.join(SESSIONS_DIR, `${user}.json`)));
+});
+
+// --- Week 11: email drafts and approval -----------------------------------------------------
+
+test("a market report with an email address becomes a real draft, and nothing else runs", async () => {
+  const { agents, calls } = fakeAgents();
+  const user = newUser();
+  const r = await orchestrate("Email the Pasadena market report to sarah@example.com", user, agents);
+  assert.deepEqual(r.intents, ["email"]);
+  assert.deepEqual(calls, [`emailDraft:market-report:${user}`]);   // no separate market reply, no text-only draft
+  assert.match(r.message, /Email draft[\s\S]*Reply \*send\*/);
+});
+
+test("an email request without an address stays a text-only draft (nothing can be sent)", async () => {
+  const { agents, calls } = fakeAgents();
+  const r = await orchestrate("Is the Pasadena market rising? Draft an email for my client", newUser(), agents);
+  assert.ok(!calls.some((c) => c.startsWith("emailDraft")));
+  assert.ok(!calls.some((c) => c.startsWith("approval")));
+  assert.deepEqual(calls, ["market"]);
+});
+
+for (const reply of ["send", "Send it!", "yes, send it", "approve", "cancel", "don't send"]) {
+  test(`"${reply}" goes only to the email agent, with the user's exact words`, async () => {
+    const { agents, calls } = fakeAgents();
+    const user = newUser();
+    const r = await orchestrate(reply, user, agents);
+    assert.deepEqual(r.intents, ["approval"]);
+    assert.deepEqual(calls, [`approval:${user}:${reply}`]);
+    assert.equal(r.results.length, 1);
+  });
+}
+
+test("\"send\" after a search still goes to the email agent, not the search", async () => {
+  const { agents, calls } = fakeAgents();
+  const user = newUser();
+  await orchestrate("3 bed condos in Irvine under 900k", user, agents);
+  calls.length = 0;
+  await orchestrate("send", user, agents);
+  assert.deepEqual(calls, [`approval:${user}:send`]);
+});
+
+test("a message that only mentions sending is never an approval", async () => {
+  for (const message of ["send me homes in Irvine", "send it and find homes in Irvine", "Email the Pasadena market report to sarah@example.com"]) {
+    const { agents, calls } = fakeAgents();
+    await orchestrate(message, newUser(), agents);
+    assert.ok(!calls.some((c) => c.startsWith("approval")), message);
+  }
+});
+
+test("the email agent's refusal is shown to the user as is", async () => {
+  const { agents } = fakeAgents(0, {
+    approval: async () => ({ agent: "approval", ok: false, message: "You don't have any email drafts waiting." }),
+  });
+  const r = await orchestrate("send", newUser(), agents);
+  assert.equal(r.message, "You don't have any email drafts waiting.");
+});
+
+for (const message of ["Email the Pasadena market report to my email", "email the pasadena report to my email address", "Send the Irvine market report to me"]) {
+  test(`"${message}" makes a real draft to the user's own address`, async () => {
+    const { agents, calls } = fakeAgents();
+    const user = newUser();
+    const r = await orchestrate(message, user, agents);
+    assert.deepEqual(r.intents, ["email"]);
+    assert.deepEqual(calls, [`emailDraft:market-report:${user}`]);
+  });
+}
+
+test("a report for a client without an address stays a text-only draft", async () => {
+  const { agents, calls } = fakeAgents();
+  await orchestrate("Email the Pasadena market report to my client", newUser(), agents);
+  assert.ok(!calls.some((c) => c.startsWith("emailDraft")));
+});
+
+// --- Week 11: the other email templates -----------------------------------------------------
+
+test("each email template is drafted by the email agent, and nothing else runs", async () => {
+  const user = newUser();
+  const { agents, calls } = fakeAgents();
+  await orchestrate("3 bed condos in Irvine under 900k", user, agents);   // the search shows listings 111 and 222
+  const cases: [string, string][] = [
+    ["Email a summary of the first one to me", `emailDraft:property-summary:${user}:111`],
+    ["Email me homes like the second one", `emailDraft:digest:${user}:222`],
+    ["Email me new listings for 3 bed condos in Irvine under 900k", `emailDraft:listing-alert:${user}`],
+  ];
+  for (const [message, expected] of cases) {
+    calls.length = 0;
+    const r = await orchestrate(message, user, agents);
+    assert.deepEqual(calls, [expected], message);
+    assert.deepEqual(r.intents, ["email"], message);
+    assert.match(r.message, /Reply \*send\*/, message);
+  }
+});
+
+test("a digest with no home to compare to asks which home, and runs nothing", async () => {
+  const { agents, calls } = fakeAgents();
+  const r = await orchestrate("Email me homes like the second one", newUser(), agents);
+  assert.deepEqual(calls, []);
+  assert.match(r.message, /Which home\?/);
 });

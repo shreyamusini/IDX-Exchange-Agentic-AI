@@ -2,7 +2,7 @@
   "name": "recommendations",
   "private": true,
   "type": "module",
-  "devDependencies": {
-    "@types/node": "^22.0.0"
+  "scripts": {
+    "test": "venv/bin/python3 -m unittest discover -s tests && node --experimental-strip-types --test tests/*.test.ts"
   }
 }

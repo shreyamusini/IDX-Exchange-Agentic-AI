@@ -3,7 +3,7 @@
 //   node --experimental-strip-types --test tests/*.test.ts
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { classifyIntent, type Intent } from "../scripts/intent.ts";
+import { classifyIntent, SELF, type Intent } from "../scripts/intent.ts";
 
 async function intents(message: string, lastIntent?: Intent): Promise<Intent[]> {
   return (await classifyIntent(message, lastIntent)).intents;
@@ -90,4 +90,37 @@ test("messages with no intent, and blank messages", async () => {
 test("intents always come back in the same order", async () => {
   // knowledge is asked first in the sentence, but market still comes first
   assert.deepEqual(await intents("Also what is CDOM? And are prices going up in Tustin?"), ["market", "knowledge"]);
+});
+
+// --- Week 11: approvals and email addresses -------------------------------------------------
+
+test("a reply that is only an approval or a cancel is the approval intent, alone", async () => {
+  for (const m of ["send", "Send", "send it", "Send it!", "yes, send it", "approve", "approved", "cancel", "Cancel it", "discard", "don't send", "do not send the email"]) {
+    assert.deepEqual(await classifyIntent(m, "search"), { intents: ["approval"], mixed: false }, m);
+  }
+});
+
+test("messages that mention sending but aren't a plain approval are not approvals", async () => {
+  for (const m of ["ok", "sure", "send me homes in Irvine", "send it and find homes in Irvine", "send it tomorrow", "can you send the report?"]) {
+    assert.ok(!(await intents(m)).includes("approval"), m);
+  }
+});
+
+test("a market report request with an email address is market + email", async () => {
+  assert.deepEqual(await intents("Email the Pasadena market report to sarah@example.com"), ["market", "email"]);
+  assert.deepEqual(await intents("Send the Pasadena market report to sarah@example.com"), ["market", "email"]);
+});
+
+test("a report request to the user's own email is market + email", async () => {
+  assert.deepEqual(await intents("email the pasadena report to my email address"), ["market", "email"]);
+  assert.deepEqual(await intents("Email the Pasadena market report to me"), ["market", "email"]);
+});
+
+test("SELF matches the user's own address, not someone else's", () => {
+  for (const m of ["to me", "send it to myself", "to my email", "to my e-mail address", "my inbox", "to my own email"]) {
+    assert.ok(SELF.test(m), m);
+  }
+  for (const m of ["to my client", "to my boss", "email Sarah", "sarah@example.com"]) {
+    assert.equal(SELF.test(m), false, m);
+  }
 });

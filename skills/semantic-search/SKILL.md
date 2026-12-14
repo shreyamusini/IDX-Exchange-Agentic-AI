@@ -58,6 +58,8 @@ Match scores compare listings with each other. Higher is more similar; good matc
 
 ## Setup (once, from the terminal)
 
+`./scripts/setup.sh` (from the project root) creates the venv and builds the embeddings. By hand:
+
 ```bash
 cd {baseDir}
 python3 -m venv venv
@@ -65,5 +67,5 @@ venv/bin/pip install -r requirements.txt
 venv/bin/python3 scripts/build.py
 ```
 
-- `.env` in this folder holds `OPENAI_API_KEY`. The database login comes from `mls-integration/.env`.
+- `OPENAI_API_KEY` and the database login come from the shared `skills/.env`.
 - Run `build.py` again whenever listings change. It only embeds new or changed listings, so later runs are quick and cheap.

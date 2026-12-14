@@ -1,0 +1,4 @@
+numpy==2.5.5
+openai==3.55.1
+pypdf==7.1.1
+python-dotenv==1.2.4

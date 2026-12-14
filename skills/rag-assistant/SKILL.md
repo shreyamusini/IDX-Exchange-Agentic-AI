@@ -62,6 +62,8 @@ If no passage is similar enough, `message` says the documents don't cover the qu
 
 ## Setup (once, from the terminal)
 
+`./scripts/setup.sh` (from the project root) creates the venv and builds the index. By hand:
+
 ```bash
 cd {baseDir}
 python3 -m venv venv
@@ -69,5 +71,5 @@ venv/bin/pip install -r requirements.txt
 venv/bin/python3 scripts/build_index.py
 ```
 
-- `.env` in this folder holds `OPENAI_API_KEY`, and optionally `CHAT_MODEL` (defaults to `gpt-6-luna`).
+- The shared `skills/.env` holds `OPENAI_API_KEY`, and optionally `CHAT_MODEL` (defaults to `gpt-6-luna`).
 - Run `build_index.py` again after adding or changing anything in `docs/`. It rebuilds the whole index, which takes a few seconds.

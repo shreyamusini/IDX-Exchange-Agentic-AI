@@ -6,7 +6,7 @@ metadata: { "openclaw": { "requires": { "bins": ["node"] } } }
 
 # Market Analytics
 
-Turns a market question into data-backed numbers from `california_sold` (closed sales) and `rets_property` (active listings). It uses the database connection and `.env` from `mls-integration`, and the parser from `property_search`, so both folders must be installed next to this one in the same `skills` folder.
+Turns a market question into data-backed numbers from `california_sold` (closed sales) and `rets_property` (active listings). It uses `mls-integration`'s database connection (settings in the shared `skills/.env`), and the parser from `property_search`, so both folders must be installed next to this one in the same `skills` folder.
 
 ## When to use
 

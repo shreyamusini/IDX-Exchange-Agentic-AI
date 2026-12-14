@@ -12,7 +12,7 @@
     ]
   },
   "include": [
-    "scripts/**/*.ts",
-    "tests/**/*.ts"
+    "*/scripts/**/*.ts",
+    "*/tests/**/*.ts"
   ]
 }

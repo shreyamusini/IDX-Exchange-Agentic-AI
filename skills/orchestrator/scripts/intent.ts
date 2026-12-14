@@ -1,6 +1,6 @@
 import { parsePropertyQuery } from "../../property_search/scripts/parser.ts";
 
-export type Intent = "search" | "describe" | "recommend" | "market" | "knowledge" | "email";
+export type Intent = "search" | "describe" | "recommend" | "market" | "knowledge" | "email" | "approval";
 
 const HOME = String.raw`(homes?|houses?|condos?|townhomes?|townhouses?|properties|property|listings?|places?|apartments?|single[- ]family)`;
 
@@ -54,6 +54,7 @@ export const PATTERNS: Record<Intent, RegExp[]> = {
     /\b(\w+\s+)?market\b\s*(report|stats|statistics|summary|trends?|doing|look)/i,
     /\b(how'?s|how is)\s+the\b.*\bmarket\b/i,
     /\b(days on market|dom|list[- ]to[- ]close|sale[- ]to[- ]list|inventory|months of supply)\b/i,
+    /\breport\b/i,   // "the Pasadena report", "weekly report": a market report
   ],
   knowledge: [
     /\bwhat\s+(does|do)\b.*\b(mean|stand for)\b/i,
@@ -69,13 +70,24 @@ export const PATTERNS: Record<Intent, RegExp[]> = {
   email: [
     /\b(e-?mail|draft|write\s+(up|an?\s+email|a\s+summary)|compose)\b/i,
     /\bsend\b.*\b(to\s+(my\s+)?(client|buyer|seller|customer|boss|team))\b/i,
+    /\b[^\s@]+@[^\s@]+\.[a-z]{2,}\b/i,
+    /\bsend\b.*\b(to me|to myself|to my (own )?(e-?mail|inbox|address))\b/i,
+  ],
+    approval: [
+    /^\s*(yes,?\s*)?(send( it)?|approved?)[.!]?\s*$/i,
+    /^\s*(cancel|discard|don'?t send|do not send)( it| that| the email| the draft)?[.!]?\s*$/i,
   ],
 }
 
-export const INTENT_ORDER: Intent[] = ["search", "describe", "recommend", "market", "knowledge", "email"];
+export const INTENT_ORDER: Intent[] = ["search", "describe", "recommend", "market", "knowledge", "email", "approval"];
 
 export const DEFINITION = /\b(mean|means|meaning|stand for|define|definition|explain|difference between)\b/i;
 export const METRIC_IN_PLACE = /\b(list[- ]to[- ]close|sale[- ]to[- ]list|median|average|price|days on market|dom|inventory)\b[^.?!]{0,20}\bin\s+([A-Z]|9\d{4})/;
+export const EMAIL_ADDRESS = /[^\s@]+@[^\s@]+\.[a-z]{2,}/i;
+// "to me", "to myself", "to my email (address)", "my inbox", "email me": the user's own address, set as MY_EMAIL in email-agent/.env
+export const SELF = /\b(to me|myself|my (own )?(e-?mail|inbox|address)|e-?mail me)\b/i;
+// "Email me new listings for 3 bed condos in Irvine": a listing alert
+export const NEW_LISTINGS = /\b(new listings?|listing alerts?|new homes)\b/i;
 
 const ZIP = /\b9\d{4}\b/;
 
@@ -94,6 +106,10 @@ export async function classifyIntent(query: string, lastIntent?: Intent): Promis
       else if (METRIC_IN_PLACE.test(cleanedText) && !DEFINITION.test(cleanedText)) {
         found = found.filter((i) => i !== "knowledge");
       }
+    }
+
+    if (found.includes("approval")) {
+      return {intents: ["approval"], mixed: false};
     }
 
     if (found.includes("recommend")) {

@@ -1,6 +1,8 @@
 {
+  "name": "property-search",
+  "private": true,
   "type": "module",
-  "devDependencies": {
-    "@types/node": "^22.0.0"
+  "scripts": {
+    "test": "node --experimental-strip-types --test tests/parser.test.ts"
   }
 }

@@ -1,0 +1,22 @@
+{
+  "name": "idx-skills",
+  "private": true,
+  "type": "module",
+  "description": "All the IDX Exchange assistant skills. One npm install here installs every skill's packages.",
+  "workspaces": [
+    "property_search",
+    "mls-integration",
+    "market-analytics",
+    "semantic-search",
+    "recommendations",
+    "rag-assistant",
+    "orchestrator",
+    "email-agent"
+  ],
+  "scripts": {
+    "test": "npm test --workspaces"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0"
+  }
+}

@@ -2,6 +2,8 @@
 
 **Week 1 deliverable** · IDX Exchange · OpenClaw 2026.9.5
 
+> **This is the original Week 1 plan**, kept as written. The finished system differs in a few ways: one `orchestrator` skill routes every message in code (instead of an LLM skill selector and Researcher/Writer/Reviewer agents), email is a draft-then-approve skill rather than a separate channel, and memory is per-user session files. For how it works now, see [How it works](../README.md#how-it-works) in the README.
+
 This document describes how a user's question flows from a channel (WhatsApp, email, web) through OpenClaw's orchestrator and skills to the MLS databases and back.
 
 ---

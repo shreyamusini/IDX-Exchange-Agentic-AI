@@ -10,6 +10,9 @@ import { fileURLToPath } from "node:url";
 const envPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../.env");
 
 if (existsSync(envPath)) process.loadEnvFile(envPath);
+// The shared settings file for every skill: skills/.env. Loaded second, so this skill's own .env wins if it has one.
+const sharedEnv = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../.env");
+if (existsSync(sharedEnv)) process.loadEnvFile(sharedEnv);
 
 const REQUIRED_ENV = ["MYSQL_HOST", "MYSQL_USER", "MYSQL_PASSWORD", "MYSQL_DATABASE"] as const;
 
@@ -21,7 +24,7 @@ function getPool(): mysql.Pool {
 const missing = REQUIRED_ENV.filter((name) => !process.env[name]);
 if (missing.length > 0) {
     throw new Error(
-        `Missing database settings: ${missing.join(", ")}. Add them to mls-integration/.env.`
+        `Missing database settings: ${missing.join(", ")}. Add them to skills/.env.`
     );
 }
 

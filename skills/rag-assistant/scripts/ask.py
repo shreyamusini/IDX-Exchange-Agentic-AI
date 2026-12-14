@@ -6,7 +6,6 @@ from pathlib import Path
 import numpy as np
 from openai import OpenAI
 
-CHAT_MODEL = os.environ.get("CHAT_MODEL", "gpt-6-luna")
 TOP_K = 4
 MIN_SCORE = 0.25
 
@@ -25,6 +24,9 @@ SYSTEM_PROMPT = (
 
 
 load_dotenv(SKILL_DIR / ".env")
+load_dotenv(SKILL_DIR.parent / ".env")   # skills/.env, the shared settings file
+# Read after the .env files are loaded, so a CHAT_MODEL set there is used
+CHAT_MODEL = os.environ.get("CHAT_MODEL", "gpt-6-luna")
 
 
 def fail(message: str) -> int:
@@ -77,7 +79,7 @@ def main() -> int:
     if not question:
         return fail("The question is empty")
     if not os.environ.get("OPENAI_API_KEY"): 
-        return fail("OPENAI_API_KEY is missing from rag-assistant/.env")
+        return fail("OPENAI_API_KEY is missing from skills/.env")
 
     try: 
         client = OpenAI()

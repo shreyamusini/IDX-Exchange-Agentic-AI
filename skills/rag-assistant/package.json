@@ -1,0 +1,8 @@
+{
+  "name": "rag-assistant",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "venv/bin/python3 -m unittest discover -s tests"
+  }
+}
