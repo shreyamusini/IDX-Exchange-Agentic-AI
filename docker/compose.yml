@@ -1,0 +1,86 @@
+# The IDX assistant in Docker: the OpenClaw gateway (with our skills) and MySQL.
+# Run it through ./scripts/docker-deploy.sh and ./scripts/dc.sh, which pass the settings
+# files, so you never type the long docker compose command. OpenClaw commands (onboard,
+# WhatsApp login, config) run inside the gateway container: ./scripts/dc.sh openclaw <command>
+#
+# Based on OpenClaw's own docker-compose.yml, with:
+#   - our image (docker/Dockerfile: OpenClaw + python3-venv)
+#   - named volumes for OpenClaw's state (config, WhatsApp link, sessions) and MySQL's data,
+#     so nothing is lost when containers are rebuilt
+#   - the project mounted read-only at /opt/idx, so deploy.sh can copy the skills in
+#   - the gateway port published on this machine only (127.0.0.1), never the internet
+#   - a MySQL container loaded once from docker/mysql-init/
+
+name: idx-assistant
+
+services:
+  gateway:
+    image: idx-assistant-gateway:local
+    build:
+      context: .
+      args:
+        OPENCLAW_IMAGE: ${OPENCLAW_IMAGE:-ghcr.io/openclaw/openclaw:latest}
+    environment:
+      HOME: /home/node
+      OPENCLAW_HOME: /home/node
+      OPENCLAW_STATE_DIR: /home/node/.openclaw
+      OPENCLAW_CONFIG_PATH: /home/node/.openclaw/openclaw.json
+      OPENCLAW_CONFIG_DIR: /home/node/.openclaw
+      OPENCLAW_WORKSPACE_DIR: /home/node/.openclaw/workspace
+      OPENCLAW_GATEWAY_PORT: "18789"
+      OPENCLAW_GATEWAY_TOKEN: ${OPENCLAW_GATEWAY_TOKEN:?Set OPENCLAW_GATEWAY_TOKEN in docker/.env}
+      TERM: xterm-256color
+      BROWSER: echo
+      TZ: ${TZ:-America/Los_Angeles}
+      # The skills read skills/.env, but inside Docker the database is the "mysql"
+      # container, not localhost. A value set here wins over the .env file.
+      MYSQL_HOST: mysql
+    volumes:
+      - openclaw-state:/home/node/.openclaw
+      - openclaw-auth:/home/node/.config/openclaw
+      - ..:/opt/idx:ro
+    ports:
+      - "127.0.0.1:${GATEWAY_HOST_PORT:-18789}:18789"
+    command: ["node", "dist/index.js", "gateway", "--bind", "lan", "--port", "18789"]
+    restart: unless-stopped
+    init: true
+    cap_drop:
+      - NET_RAW
+      - NET_ADMIN
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      mysql:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "dist/docker-healthcheck.js"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  mysql:
+    image: mysql:8.4
+    environment:
+      # The same database, user, and password the skills use (from skills/.env)
+      MYSQL_DATABASE: ${MYSQL_DATABASE:?Set MYSQL_DATABASE in skills/.env}
+      MYSQL_USER: ${MYSQL_USER:?Set MYSQL_USER in skills/.env}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in skills/.env}
+      MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+      TZ: ${TZ:-America/Los_Angeles}
+    volumes:
+      - mysql-data:/var/lib/mysql
+      # Loaded only the first time, into an empty database (see scripts/export-db.sh)
+      - ./mysql-init:/docker-entrypoint-initdb.d:ro
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "--silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 60
+      start_period: 60s
+
+volumes:
+  openclaw-state:
+  openclaw-auth:
+  mysql-data:

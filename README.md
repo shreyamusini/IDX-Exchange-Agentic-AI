@@ -197,11 +197,19 @@ The coordinator agent's skill allowlist contains only `orchestrator`, so every m
 ├── README.md
 ├── docs/
 │   └── ARCHITECTURE.md                  Week 1 workflow diagram (the original plan)
+├── docker/
+│   ├── Dockerfile                       OpenClaw's official image + python3-venv
+│   ├── compose.yml                      The gateway and MySQL containers, volumes, ports
+│   ├── .env.example                     Docker settings (OpenClaw image, gateway token)
+│   └── mysql-init/                      The database export loaded on first start (not committed)
 ├── scripts/
 │   ├── setup.sh                         One-time setup: packages, venvs, indexes
 │   ├── check.sh                         Preflight check with a fix for each problem
 │   ├── test-all.sh                      Every skill's tests, one summary
 │   ├── deploy.sh                        Install into OpenClaw and restart the gateway
+│   ├── docker-deploy.sh                 The same, in Docker (Mac or AWS Lightsail)
+│   ├── dc.sh                            docker compose shortcut, and OpenClaw commands in the container
+│   ├── export-db.sh                     Export the MLS tables for the Docker MySQL
 │   └── lib.sh                           Shared settings (OpenClaw locations) and helpers
 └── skills/
     ├── .env.example                     Every setting, with placeholder values (copy to .env)
@@ -286,7 +294,7 @@ The coordinator agent's skill allowlist contains only `orchestrator`, so every m
         └── tests/                       91 tests
 ```
 
-Not committed: `skills/.env` (and any other `.env`), `node_modules/`, `venv/`, `__pycache__/`, `skills/mls-integration/sessions/` and `skills/orchestrator/sessions/` (saved conversations), `skills/email-agent/drafts/` and `skills/email-agent/saved-searches/` (they contain email addresses), `skills/semantic-search/embeddings/`, and `skills/rag-assistant/index/`. The last two are rebuilt by `build.py` and `build_index.py`.
+Not committed: `skills/.env` and `docker/.env` (and any other `.env`), database exports in `docker/mysql-init/`, `node_modules/`, `venv/`, `__pycache__/`, `skills/mls-integration/sessions/` and `skills/orchestrator/sessions/` (saved conversations), `skills/email-agent/drafts/` and `skills/email-agent/saved-searches/` (they contain email addresses), `skills/semantic-search/embeddings/`, and `skills/rag-assistant/index/`. The last two are rebuilt by `build.py` and `build_index.py`.
 
 ---
 
@@ -301,7 +309,7 @@ Not committed: `skills/.env` (and any other `.env`), `node_modules/`, `venv/`, `
 | Email | `nodemailer` over Gmail SMTP with an app password; HTML plus a plain-text version |
 | Database | MySQL `idx_exchange` with `rets_property` (active listings) and `california_sold` (sold homes) |
 | Database and formatting skills | TypeScript run directly with Node 22+ (`--experimental-strip-types`) and `mysql2`; npm workspaces |
-| Setup and deploy | Bash scripts in `scripts/` (work with macOS's built-in bash) |
+| Setup and deploy | Bash scripts in `scripts/` (work with macOS's built-in bash); Docker Compose with OpenClaw's official image and MySQL 8.4 |
 | Embeddings and similarity | Python 3 with `openai`, `numpy`, `python-dotenv`; embeddings from `text-embedding-3-small` |
 | RAG answers | OpenAI chat model (`CHAT_MODEL` in `skills/.env`, default `gpt-6-luna`); `pypdf` for reading PDFs |
 
@@ -372,6 +380,37 @@ Four scripts in `scripts/` do the rest. Each prints what it's doing, stops with 
 After any code change, `./scripts/deploy.sh` puts it live. Then send `/new` on WhatsApp so the agent loads the updated skills.
 
 The OpenClaw locations are settings at the top of `scripts/lib.sh` (`OPENCLAW_SKILLS_DIR`, `OPENCLAW_DIR`), so deploying to another machine or folder only changes those lines.
+
+### 5. Or: run it in Docker (on a Mac or an AWS Lightsail server)
+
+The `docker/` folder runs the whole assistant in containers: the OpenClaw gateway with the skills (built on OpenClaw's official image, plus Python's `venv` module) and a MySQL 8 container. It works the same on a Mac with Docker Desktop and on a Linux server such as AWS Lightsail (2 vCPU, 4 GB RAM is enough with the pre-built OpenClaw image). OpenClaw's state (config, WhatsApp link, sessions) and the database live in Docker volumes, so rebuilding containers loses nothing. The gateway's port is only reachable from the machine itself.
+
+**On the computer that has the MySQL data**, export the two MLS tables once:
+
+```bash
+./scripts/export-db.sh      # writes docker/mysql-init/idx_exchange.sql.gz (gitignored; it's MLS data)
+```
+
+**On the machine that will run it** (the same Mac, or the server after `git clone`, with `skills/.env` and `docker/mysql-init/` copied over securely). It needs Docker: Docker Desktop on a Mac (`brew install --cask docker`), or Docker Engine with the Compose plugin on Ubuntu:
+
+```bash
+./scripts/docker-deploy.sh                                     # builds, starts MySQL (loads the export), checks onboarding
+./scripts/dc.sh openclaw onboard                               # one time: model sign-in; skip installing a gateway service (Docker runs it)
+./scripts/dc.sh openclaw agents add coordinator --workspace /home/node/.openclaw/workspace/coordinator --non-interactive
+./scripts/docker-deploy.sh                                     # starts the gateway, installs the skills inside it, checks
+./scripts/dc.sh openclaw channels login --channel whatsapp     # one time: scan the QR code
+./scripts/dc.sh openclaw pairing approve whatsapp <CODE>       # approve your number after its first message
+```
+
+After that, `./scripts/docker-deploy.sh` is the only command needed after a code change. Only one gateway can hold the WhatsApp link, so stop the non-Docker one first (`pnpm openclaw gateway stop` in `~/openclaw`); `docker-deploy.sh` refuses to start while port 18789 is taken.
+
+| Script | What it does |
+|---|---|
+| `docker-deploy.sh` | Checks Docker, creates `docker/.env` with a random gateway token, runs the tests, builds the image, starts MySQL and waits until it's ready, lists the one-time OpenClaw steps if they haven't been done, starts the gateway, runs `deploy.sh` inside the container (copies the skills, installs packages and Linux venvs, sets the configs), restarts the gateway, and runs `check.sh` inside it |
+| `dc.sh` | `docker compose` with the right files: `./scripts/dc.sh ps`, `logs -f gateway`, `down`; and `./scripts/dc.sh openclaw <command>` runs any OpenClaw command inside the gateway container |
+| `export-db.sh` | Dumps `rets_property` and `california_sold` with the login from `skills/.env` (the password goes through the environment, never the command line) |
+
+Inside Docker the skills reach the database at the `mysql` container (`MYSQL_HOST=mysql` is set in `docker/compose.yml` and wins over `skills/.env`). The MySQL container creates the same user, password, and database as `skills/.env`, so use a non-`root` `MYSQL_USER`. If a password contains `$`, write it as `$$` in `skills/.env` for Docker Compose.
 
 ---
 

@@ -12,6 +12,11 @@ OPENCLAW_DIR="${OPENCLAW_DIR:-$HOME/openclaw}"
 GATEWAY_PORT="${GATEWAY_PORT:-18789}"
 # The Python used to create each skill's venv
 PYTHON="${PYTHON:-python3}"
+# The OpenClaw agent the skills belong to
+AGENT="${AGENT:-coordinator}"
+# How to run OpenClaw commands. Empty: `pnpm openclaw` in OPENCLAW_DIR.
+# Inside Docker, docker-deploy.sh sets this to "node /app/openclaw.mjs".
+OPENCLAW_CLI="${OPENCLAW_CLI:-}"
 # ----------------------------------------------------------------------------------------
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -37,6 +42,24 @@ ok()   { printf '  %s✔%s %s\n' "$GREEN" "$RESET" "$1"; }
 warn() { printf '  %s!%s %s\n' "$YELLOW" "$RESET" "$1"; }
 bad()  { printf '  %s✘%s %s\n' "$RED" "$RESET" "$1"; }
 die()  { printf '\n%s✘ %s%s\n' "$RED" "$1" "$RESET" >&2; exit 1; }
+
+# docker compose with the IDX assistant's compose file and settings
+# (database login from skills/.env, Docker settings from docker/.env)
+dc() {
+  local args=(-f "$ROOT/docker/compose.yml" --env-file "$SKILLS_DIR/.env")
+  [ -f "$ROOT/docker/.env" ] && args+=(--env-file "$ROOT/docker/.env")
+  docker compose "${args[@]}" "$@"
+}
+
+# Runs an OpenClaw command (see OPENCLAW_CLI above), without its output
+openclaw_cli() {
+  if [ -n "$OPENCLAW_CLI" ]; then
+    # shellcheck disable=SC2086  # OPENCLAW_CLI is a command with arguments
+    $OPENCLAW_CLI "$@" >/dev/null
+  else
+    (cd "$OPENCLAW_DIR" && pnpm --silent openclaw "$@" >/dev/null)
+  fi
+}
 
 # True if version $1 is at least $2 (both like "22.6" or "24.21.0")
 version_at_least() {
@@ -87,7 +110,7 @@ mysql_status() {
 # Turns mysql_status's error into what to do about it
 mysql_problem() {
   case "$1" in
-    *ECONNREFUSED*) echo "MySQL isn't running. Start it (brew services start mysql, or System Settings → MySQL)." ;;
+    *ECONNREFUSED*|*ENOTFOUND*) echo "MySQL isn't running. Start it (Mac: brew services start mysql; Linux: sudo systemctl start mysql)." ;;
     *ER_ACCESS_DENIED*) echo "MySQL rejected the login. Check MYSQL_USER and MYSQL_PASSWORD in skills/.env." ;;
     *ER_BAD_DB*) echo "The database in MYSQL_DATABASE doesn't exist." ;;
     *ER_NO_SUCH_TABLE*) echo "rets_property or california_sold is missing. Import the MLS data." ;;

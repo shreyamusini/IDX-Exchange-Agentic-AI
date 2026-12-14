@@ -73,7 +73,7 @@ if [ -d "$DIR/node_modules/mysql2" ] && [ -f "$ENV_FILE" ]; then
       # shellcheck disable=SC2086  # splitting "ok <active> <sold>" into words on purpose
       set -- $result
       ok "MySQL is reachable: $2 rows in rets_property, $3 in california_sold" ;;
-    *) problem "$(mysql_problem "$result")" ;;
+    *) if [ -f /.dockerenv ]; then problem "$(mysql_problem "$result") (In Docker: ./scripts/dc.sh logs mysql)"; else problem "$(mysql_problem "$result")"; fi ;;
   esac
 else
   warn "Skipped (needs the npm packages and .env first)"
@@ -94,7 +94,11 @@ step "OpenClaw"
 if nc -z 127.0.0.1 "$GATEWAY_PORT" >/dev/null 2>&1; then
   ok "Gateway is listening on port $GATEWAY_PORT"
 else
-  problem "The gateway isn't listening on port $GATEWAY_PORT. Start it: (cd $OPENCLAW_DIR && pnpm openclaw gateway start)"
+  if [ -f /.dockerenv ]; then
+    problem "The gateway isn't listening on port $GATEWAY_PORT. See its log: ./scripts/dc.sh logs gateway"
+  else
+    problem "The gateway isn't listening on port $GATEWAY_PORT. Start it: (cd $OPENCLAW_DIR && pnpm openclaw gateway start)"
+  fi
 fi
 if [ "$DIR" = "$SKILLS_DIR" ]; then
   if [ -f "$OPENCLAW_SKILLS_DIR/orchestrator/SKILL.md" ]; then ok "Skills are deployed to OpenClaw"; else warn "Skills aren't deployed to OpenClaw yet. Run ./scripts/deploy.sh"; fi

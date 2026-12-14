@@ -4,3 +4,8 @@ node_modules/
 skills/mls-integration/.env
 skills/mls-integration/sessions
 .DS_Store
+
+# Docker: the settings file has the gateway token, and database exports are MLS data
+docker/.env
+docker/mysql-init/*.sql
+docker/mysql-init/*.sql.gz

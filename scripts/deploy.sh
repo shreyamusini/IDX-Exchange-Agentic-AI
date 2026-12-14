@@ -10,21 +10,23 @@
 #
 # Usage:  ./scripts/deploy.sh               normal deploy
 #         ./scripts/deploy.sh --skip-tests  deploy without running the tests first
+#         (--in-container is used by docker-deploy.sh: no tests, no restart from inside)
 # The destination is OPENCLAW_SKILLS_DIR in scripts/lib.sh.
 set -euo pipefail
 source "$(dirname "$0")/lib.sh"
 
-SKIP_TESTS=0
+SKIP_TESTS=0; IN_CONTAINER=0
 for arg in "$@"; do
   case "$arg" in
     --skip-tests) SKIP_TESTS=1 ;;
+    --in-container) IN_CONTAINER=1; SKIP_TESTS=1 ;;
     -h|--help) sed -n '2,13p' "$0"; exit 0 ;;
     *) die "Unknown option: $arg (try --help)" ;;
   esac
 done
 
 [ -f "$SKILLS_DIR/.env" ] || die "skills/.env is missing. Run ./scripts/setup.sh first."
-[ -d "$SKILLS_DIR/node_modules" ] || die "npm packages aren't installed. Run ./scripts/setup.sh first."
+[ "$IN_CONTAINER" = 1 ] || [ -d "$SKILLS_DIR/node_modules" ] || die "npm packages aren't installed. Run ./scripts/setup.sh first."
 
 if [ "$SKIP_TESTS" = 0 ]; then
   step "Running tests"
@@ -66,18 +68,25 @@ ok "npm packages installed"
 for s in $PYTHON_SKILLS; do make_venv "$OPENCLAW_SKILLS_DIR/$s"; done
 
 step "OpenClaw settings"
-if [ -d "$OPENCLAW_DIR" ] && command -v pnpm >/dev/null; then
-  oc() { (cd "$OPENCLAW_DIR" && pnpm --silent openclaw "$@" >/dev/null); }
-  oc config set agents.entries.coordinator.skills '["orchestrator"]' && ok "orchestrator is the agent's only skill"
-  oc config set channels.whatsapp.streaming.chunkMode newline && ok "Long WhatsApp replies split at line breaks"
-  oc config set agents.defaults.typingMode instant && ok "Typing indicator starts right away"
-  oc gateway restart && ok "Gateway restarted"
+if [ -n "$OPENCLAW_CLI" ] || { [ -d "$OPENCLAW_DIR" ] && command -v pnpm >/dev/null; }; then
+  openclaw_cli config set "agents.entries.$AGENT.skills" '["orchestrator"]' && ok "orchestrator is the agent's only skill"
+  openclaw_cli config set channels.whatsapp.streaming.chunkMode newline && ok "Long WhatsApp replies split at line breaks"
+  openclaw_cli config set agents.defaults.typingMode instant && ok "Typing indicator starts right away"
+  if [ "$IN_CONTAINER" = 1 ]; then
+    ok "Gateway restart is done by docker-deploy.sh"
+  else
+    openclaw_cli gateway restart && ok "Gateway restarted"
+  fi
 else
   warn "OpenClaw isn't at $OPENCLAW_DIR (or pnpm is missing), so these weren't set. Run them in your OpenClaw folder:"
   echo "      pnpm openclaw config set agents.entries.coordinator.skills '[\"orchestrator\"]'"
   echo "      pnpm openclaw config set channels.whatsapp.streaming.chunkMode newline"
   echo "      pnpm openclaw config set agents.defaults.typingMode instant"
   echo "      pnpm openclaw gateway restart"
+fi
+
+if [ "$IN_CONTAINER" = 1 ]; then
+  exit 0   # docker-deploy.sh restarts the gateway and runs the check
 fi
 
 step "Checking the deployed copy"
