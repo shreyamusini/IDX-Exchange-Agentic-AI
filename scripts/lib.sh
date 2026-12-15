@@ -6,6 +6,8 @@
 # ---- Settings you might change --------------------------------------------------------
 # Where OpenClaw's coordinator agent loads its skills from (deploy.sh copies them here)
 OPENCLAW_SKILLS_DIR="${OPENCLAW_SKILLS_DIR:-$HOME/.openclaw/workspace/coordinator/skills}"
+# Where OpenClaw loads hooks from (deploy.sh copies the /new hook here)
+OPENCLAW_HOOKS_DIR="${OPENCLAW_HOOKS_DIR:-$HOME/.openclaw/hooks}"
 # Where OpenClaw itself is installed (for `pnpm openclaw ...`)
 OPENCLAW_DIR="${OPENCLAW_DIR:-$HOME/openclaw}"
 # The OpenClaw gateway's port

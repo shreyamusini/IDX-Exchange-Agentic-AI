@@ -57,6 +57,10 @@ const REQUEST_WORDS = new Set([
   "home", "homes", "house", "houses", "property", "properties", "listing", "listings", "place", "places",
   "condo", "condos", "townhome", "townhomes", "townhouse", "townhouses", "land", "please",
 ]);
+// A message that opens like a new request ("Show me homes in Irvine...", "I'm looking for condos in...").
+const NEW_REQUEST = /^\s*(?:(?:hi|hey|hello)[\s,!.]+)?(?:(?:can|could) you |please )?(?:show me|find(?: me)?|search(?: for)?|look(?:ing)? for|i(?:'m| am) looking for|i(?:'d| would)? (?:like|want|need)|get me)\b/i;
+// Words that point back at the current results ("show me the ones in Tustin", "find the same in Irvine").
+const REFERS_BACK = /\b(?:ones|those|them|these|same|also|instead|too)\b/i;
 const REMOVE_BUDGET = /\b(?:any|no) (?:budget|price|price limit|max(?:imum)? price)\b|\bno limit\b/i;
 const REMOVE_TYPE = /\bany (?:type|kind|property type|home type)\b/i;
 
@@ -204,6 +208,14 @@ async function processMessage(userId: string, message: string, search: SearchFn)
   for (const [k, v] of Object.entries(await parsePropertyQuery(text))) {
     if (v !== null) (parsed as Record<string, unknown>)[k] = v;
   }
+  // A complete new request with a city ("Show me homes in Irvine under $1.2M") starts a new search,
+  // so filters from an earlier search (a type, beds) don't carry over. Follow-ups like
+  // "what about condos?" or "show me the ones with a pool" still refine the current search.
+  if (parsed.city && session.conversationStep !== STEP.START && startsNewSearch(text)) {
+    clearSession(userId);
+    session = getSession(userId);
+  }
+
   const step = session.conversationStep;
   const skipped = new Set(session.skipped ?? []);
 
@@ -270,6 +282,10 @@ async function processMessage(userId: string, message: string, search: SearchFn)
 
   // All questions answered (or skipped): search from page 1.
   return runSearch(userId, session, 1, search);
+}
+
+export function startsNewSearch(text: string): boolean {
+  return NEW_REQUEST.test(text) && !REFERS_BACK.test(text);
 }
 
 function nextQuestion(f: PropertyFilters, s: UserSession): string | null {

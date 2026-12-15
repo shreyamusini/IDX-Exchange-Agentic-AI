@@ -16,12 +16,18 @@ from unittest import mock
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+import build  # noqa: E402
 import similar  # noqa: E402
 
 
 def embeddings_file(folder, listings, model=similar.MODEL):
-    path = Path(folder) / "listings.json"
-    path.write_text(json.dumps({"model": model, "built_at": "2026-11-11T00:00:00+00:00", "listings": listings}))
+    """Writes an index in build.py's format: listings.npy plus listings.meta.json."""
+    path = Path(folder) / "listings.npy"
+    build.save(listings, path)
+    meta_file = build.meta_path(path)
+    meta = json.loads(meta_file.read_text())
+    meta.update(model=model, built_at="2026-11-11T00:00:00+00:00")
+    meta_file.write_text(json.dumps(meta))
     return path
 
 
@@ -111,7 +117,7 @@ class MainTests(unittest.TestCase):
 
     def test_no_embeddings_file(self):
         with tempfile.TemporaryDirectory() as d:
-            code, data, _ = self.run_main(["--query", "x"], Path(d) / "missing.json")
+            code, data, _ = self.run_main(["--query", "x"], Path(d) / "missing.npy")
         self.assertEqual(code, 1)
         self.assertIn("build.py", data["error"])
 

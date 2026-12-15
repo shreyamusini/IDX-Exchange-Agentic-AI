@@ -4,9 +4,10 @@
 #   2. copies skills/ (code, indexes, and skills/.env) to OpenClaw's skills folder,
 #      leaving out node_modules, venvs, and per-user data (sessions, drafts, saved searches)
 #   3. installs npm packages and Python venvs in the copy
-#   4. makes orchestrator the agent's only skill, sets the WhatsApp reply settings,
+#   4. installs the hook that clears the skills' saved searches on /new
+#   5. makes orchestrator the agent's only skill, sets the WhatsApp reply settings,
 #      and restarts the gateway
-#   5. runs check.sh on the copy
+#   6. runs check.sh on the copy
 #
 # Usage:  ./scripts/deploy.sh               normal deploy
 #         ./scripts/deploy.sh --skip-tests  deploy without running the tests first
@@ -20,7 +21,7 @@ for arg in "$@"; do
   case "$arg" in
     --skip-tests) SKIP_TESTS=1 ;;
     --in-container) IN_CONTAINER=1; SKIP_TESTS=1 ;;
-    -h|--help) sed -n '2,13p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
     *) die "Unknown option: $arg (try --help)" ;;
   esac
 done
@@ -60,18 +61,31 @@ for s in $SKILLS; do
     [ -e "$OPENCLAW_SKILLS_DIR/$s/$f" ] && leftovers="$leftovers $s/$f"
   done
 done
-[ -z "$leftovers" ] || warn "No longer used in the copy (safe to move to the Trash):$leftovers"
+# Old embeddings format (one big JSON file), replaced by listings.npy + listings.meta.json.
+for f in "$SKILLS_DIR/semantic-search/embeddings/listings.json" "$OPENCLAW_SKILLS_DIR/semantic-search/embeddings/listings.json"; do
+  [ -e "$f" ] && leftovers="$leftovers $f"
+done
+[ -z "$leftovers" ] || warn "No longer used (safe to move to the Trash):$leftovers"
 
 step "Installing packages in the copy"
 (cd "$OPENCLAW_SKILLS_DIR" && npm install --omit=dev --no-audit --no-fund --silent)
 ok "npm packages installed"
 for s in $PYTHON_SKILLS; do make_venv "$OPENCLAW_SKILLS_DIR/$s"; done
 
+step "Installing the /new hook in $OPENCLAW_HOOKS_DIR"
+# /new clears OpenClaw's chat, and this hook also clears the skills' own saved search for that user
+HOOK=reset-skill-sessions
+mkdir -p "$OPENCLAW_HOOKS_DIR/$HOOK"
+rsync -a --delete "$SKILLS_DIR/orchestrator/hooks/$HOOK/" "$OPENCLAW_HOOKS_DIR/$HOOK/"
+ok "Copied $HOOK"
+
 step "OpenClaw settings"
 if [ -n "$OPENCLAW_CLI" ] || { [ -d "$OPENCLAW_DIR" ] && command -v pnpm >/dev/null; }; then
   openclaw_cli config set "agents.entries.$AGENT.skills" '["orchestrator"]' && ok "orchestrator is the agent's only skill"
   openclaw_cli config set channels.whatsapp.streaming.chunkMode newline && ok "Long WhatsApp replies split at line breaks"
   openclaw_cli config set agents.defaults.typingMode instant && ok "Typing indicator starts right away"
+  # Same as `openclaw hooks enable`, which only works while the gateway is stopped
+  openclaw_cli config set "hooks.internal.entries.$HOOK.enabled" true && ok "/new also starts a new search in the skills"
   if [ "$IN_CONTAINER" = 1 ]; then
     ok "Gateway restart is done by docker-deploy.sh"
   else
@@ -82,6 +96,7 @@ else
   echo "      pnpm openclaw config set agents.entries.coordinator.skills '[\"orchestrator\"]'"
   echo "      pnpm openclaw config set channels.whatsapp.streaming.chunkMode newline"
   echo "      pnpm openclaw config set agents.defaults.typingMode instant"
+  echo "      pnpm openclaw config set hooks.internal.entries.$HOOK.enabled true"
   echo "      pnpm openclaw gateway restart"
 fi
 

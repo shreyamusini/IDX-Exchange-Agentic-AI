@@ -10,6 +10,8 @@ A WhatsApp real estate assistant built on [OpenClaw](https://github.com/openclaw
 - **Email reports and listings**: a weekly market report, a property summary with photos and comps, a recommendation digest, and new-listing alerts for a saved search. Every email is drafted and previewed first, and sent only after the user replies *send*
 - **Handle mixed requests** like "Find me affordable homes in Pasadena and tell me whether prices are rising." by running several agents in parallel and merging their answers
 
+**Docs:** [Architecture](docs/ARCHITECTURE.md) · [Schema notes](docs/SCHEMA_NOTES.md) · [Demo script](docs/DEMO.md)
+
 ```
 User:  Find homes in Irvine
 Agent: Got it: Irvine. What's your budget? For example, "under $1.2M".
@@ -134,7 +136,7 @@ stats.ts ─▶ question.ts: city, ZIP, type (uses the parser)
 ### semantic-search (Week 6)
 
 ```
-build.py (once):  active listings ─▶ text per listing ─▶ OpenAI embeddings (batched) ─▶ embeddings/listings.json
+build.py (once):  active listings ─▶ text per listing ─▶ OpenAI embeddings (batched) ─▶ embeddings/listings.npy (+ listings.meta.json)
 
 search.ts ─▶ similar.py: embed the description, cosine similarity against every listing ─▶ top matches
           ─▶ db.ts: keep the ones still Active ─▶ format.ts: top 5 property cards with match scores
@@ -158,7 +160,7 @@ ask.py ─▶ embed the question ─▶ 4 most similar chunks
        ─▶ chat model: "answer only from these passages, and cite them" ─▶ answer with sources
 ```
 
-See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the original Week 1 workflow diagram.
+See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the full multi-agent flow with both databases, the recommendation scoring, the email approval gate, the deployment, and how the design changed from the Week 1 plan.
 
 ---
 
@@ -196,7 +198,9 @@ The coordinator agent's skill allowlist contains only `orchestrator`, so every m
 .
 ├── README.md
 ├── docs/
-│   └── ARCHITECTURE.md                  Week 1 workflow diagram (the original plan)
+│   ├── ARCHITECTURE.md                  Multi-agent flow with both databases (Mermaid diagrams)
+│   ├── SCHEMA_NOTES.md                  Field-usage notes for rets_property and california_sold
+│   └── DEMO.md                          Live demo script and backup video plan
 ├── docker/
 │   ├── Dockerfile                       OpenClaw's official image + python3-venv
 │   ├── compose.yml                      The gateway and MySQL containers, volumes, ports
@@ -276,7 +280,8 @@ The coordinator agent's skill allowlist contains only `orchestrator`, so every m
     │   │   ├── email.ts                 emailDraftAgent(): copy-only draft when there's no address
     │   │   ├── combine.ts               formatCombinedResponse(): one reply with a section per agent
     │   │   └── orchestrate.ts           orchestrate(), planEmail(), session memory, resolveListing, entry point
-    │   └── tests/                       101 tests
+    │   ├── hooks/reset-skill-sessions/  OpenClaw hook: /new also clears the skills' saved search
+    │   └── tests/                       106 tests
     └── email-agent/                     Week 11: email drafts with a human approval gate
         ├── SKILL.md
         ├── scripts/
@@ -286,7 +291,7 @@ The coordinator agent's skill allowlist contains only `orchestrator`, so every m
         │   ├── savedSearches.ts         Saved searches for listing alerts, with the last date emailed
         │   ├── email.ts                 Entry point: draft, send, cancel, list
         │   └── templates/
-        │       ├── marketReport.ts      Weekly market report from california_sold
+        │       ├── marketReport.ts      Market report from california_sold
         │       ├── propertySummary.ts   Address, photos, price, price check, recent comps
         │       ├── recommendationDigest.ts  The 5 homes most like a listing, with price checks
         │       ├── listingAlert.ts      New listings for a saved search since the last alert
@@ -377,7 +382,7 @@ Four scripts in `scripts/` do the rest. Each prints what it's doing, stops with 
 | `test-all.sh` | Warns if MySQL is down, runs every skill's tests, and prints one line per skill; for failures it shows only the failing tests |
 | `deploy.sh` | Runs the tests (stops if any fail; `--skip-tests` to skip), copies `skills/` with its indexes and `.env` to `~/.openclaw/workspace/coordinator/skills` (leaving out `node_modules`, venvs, and saved sessions, drafts, and searches), installs packages and venvs there, makes `orchestrator` the agent's only skill, sets the WhatsApp reply settings, restarts the gateway, and runs `check.sh --deployed` |
 
-After any code change, `./scripts/deploy.sh` puts it live. Then send `/new` on WhatsApp so the agent loads the updated skills.
+After any code change, `./scripts/deploy.sh` puts it live. Then send `/new` on WhatsApp so the agent loads the updated skills. `/new` also clears the skills' saved search for you.
 
 The OpenClaw locations are settings at the top of `scripts/lib.sh` (`OPENCLAW_SKILLS_DIR`, `OPENCLAW_DIR`), so deploying to another machine or folder only changes those lines.
 
@@ -524,7 +529,7 @@ No test calls OpenAI or sends an email: fake clients stand in for the API, the o
 
 **Data quirks.** The handbook assumed `PoolPrivateYN` holds `"True"`/`"False"`, but the real table stores `1` for yes and `NULL` for no. The query layer maps the parser's values to `1`, and "no pool" to `IS NULL OR = 0`. Without this, every pool search returned zero results.
 
-**Session memory is saved to files.** OpenClaw starts the skill as a new process for every WhatsApp message, so the handbook's in-memory `Map` would be empty each time. `session.ts` keeps the handbook's `getSession`/`updateSession`/`clearSession` API and also saves each session to `sessions/<user>.json`. Sessions expire after 30 minutes. User IDs are sanitized so they can't write outside that folder.
+**Session memory is saved to files.** OpenClaw starts the skill as a new process for every WhatsApp message, so the handbook's in-memory `Map` would be empty each time. `session.ts` keeps the handbook's `getSession`/`updateSession`/`clearSession` API and also saves each session to `sessions/<user>.json`. Sessions expire after 30 minutes. User IDs are sanitized so they can't write outside that folder. These files live outside OpenClaw, so an OpenClaw hook (`orchestrator/hooks/reset-skill-sessions`) clears them when a user sends `/new` or `/reset`, and a new conversation also starts a new search. It removes only that sender's files, matched by phone number. `deploy.sh` installs and enables it.
 
 **Not depending on the agent's choices.** The model sometimes ran two commands for one message, or used an older command out of habit. The skills handle both in code: `search.ts` sends home-for-sale requests into the same conversation as `chat.ts`, and an identical message from the same person within 2 minutes is ignored as a duplicate.
 
@@ -532,7 +537,7 @@ No test calls OpenAI or sends an email: fake clients stand in for the API, the o
 
 **Complete months only.** "The last 12 months from today" includes the current, unfinished month and makes it look like sales dropped. Market stats and comp checks use the months the data fully covers, based on the first and last `CloseDate` in `california_sold`, so a data export that starts or stops mid-month doesn't create fake dips. Year-over-year changes only appear when there's a full year of data before that.
 
-**Embeddings are built once, not per search.** The handbook embeds listings at search time, one API call each. `build.py` embeds every active listing in batches of 100 and saves them, and stores a fingerprint of each listing's text so later runs only re-embed new or changed listings. A search then needs one API call, for the user's description.
+**Embeddings are built once, not per search.** The handbook embeds listings at search time, one API call each. `build.py` embeds every active listing in batches of 100 and saves them, and stores a fingerprint of each listing's text so later runs only re-embed new or changed listings. A search then needs one API call, for the user's description. The vectors are saved as a float32 NumPy matrix (`listings.npy`, about 300 MB for ~49,000 listings) with a small `listings.meta.json` of ids and fingerprints, so a search loads the index in well under a second, and the recommendation scorer reads only the rows it needs.
 
 **Cosine similarity with numpy.** OpenAI's embeddings are compared by scaling each vector to length 1 and taking dot products, all listings at once in one matrix multiplication, instead of calling scikit-learn once per listing. That avoids a large extra dependency for a few lines of math.
 

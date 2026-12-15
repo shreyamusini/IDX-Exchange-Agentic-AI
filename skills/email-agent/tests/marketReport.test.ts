@@ -49,7 +49,7 @@ test("escapeHtml escapes the five special characters, & first", () => {
 
 test("the subject names the area and the date window", () => {
     const e = marketReportEmail(sampleReport());
-    assert.equal(e.subject, "Weekly market report: Pasadena · Apr 2026–Aug 2026");
+    assert.equal(e.subject, "Market report: Pasadena · Apr 2026–Aug 2026");
 });
 
 test("the HTML has every section, filled from the data", () => {

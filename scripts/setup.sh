@@ -55,7 +55,7 @@ step "Indexes"
 if [ "$SKIP_INDEXES" = 1 ]; then
   warn "Skipped (--skip-indexes)"
 else
-  if [ "$REBUILD" = 1 ] || [ ! -f "$SKILLS_DIR/semantic-search/embeddings/listings.json" ]; then
+  if [ "$REBUILD" = 1 ] || [ ! -f "$SKILLS_DIR/semantic-search/embeddings/listings.npy" ]; then
     echo "  Embedding active listings (needs MySQL and the OpenAI API; later runs only embed changed listings)..."
     (cd "$SKILLS_DIR/semantic-search" && venv/bin/python3 scripts/build.py) || die "semantic-search/scripts/build.py failed (see above). Is MySQL running?"
     ok "Listing embeddings built"

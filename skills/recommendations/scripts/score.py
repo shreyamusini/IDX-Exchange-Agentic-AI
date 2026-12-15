@@ -10,7 +10,8 @@ import sys
 
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
-EMBEDDINGS = SKILL_DIR.parent / "semantic-search" / "embeddings" / "listings.json"
+# Built by semantic-search/scripts/build.py: a float32 matrix plus listings.meta.json with the ids.
+EMBEDDINGS = SKILL_DIR.parent / "semantic-search" / "embeddings" / "listings.npy"
 MODEL = 'text-embedding-3-small'
 
 def fail(message: str) -> int:
@@ -19,13 +20,17 @@ def fail(message: str) -> int:
 
 
 def load_embeddings(ids: set[str], path: Path = EMBEDDINGS) -> dict[str, list[float]]:
-    if not path.exists():
+    meta_file = path.with_suffix(".meta.json")
+    if not path.exists() or not meta_file.exists():
         return {}
-    listings = json.loads(path.read_text())
-    if listings.get("model") != MODEL:
+    meta = json.loads(meta_file.read_text())
+    if meta.get("model") != MODEL:
         return {}
-    embeddings = {item['id']: item['embedding'] for item in listings['listings'] if item['id'] in ids}
-    return embeddings
+    # mmap: only the rows we ask for are read from disk, not the whole matrix.
+    matrix = np.load(path, mmap_mode = "r")
+    if len(matrix) != len(meta["ids"]):
+        return {}
+    return {i: matrix[n].tolist() for n, i in enumerate(meta["ids"]) if i in ids}
 
 def cosine_similarity_score(a, b) -> float:
     a, b = np.array(a, dtype = np.float32), np.array(b, dtype = np.float32)

@@ -8,7 +8,7 @@ import path from "node:path";
 
 process.env.MLS_SESSION_DIR = mkdtempSync(path.join(tmpdir(), "mls-sessions-"));
 
-const { handleMessage, bareBudget, STEP } = await import("../scripts/conversation.ts");
+const { handleMessage, bareBudget, startsNewSearch, STEP } = await import("../scripts/conversation.ts");
 const { getSession, resetMemoryForTests, safeUserId, SESSION_TTL_MS } = await import("../scripts/session.ts");
 import type { ListingRow, PagedResult, PropertyFilters } from "../scripts/queries.ts";
 
@@ -178,6 +178,40 @@ test('"start over" with a new request begins the new search', async () => {
   assert.equal(r.filters.city, "Tustin");
   assert.equal(r.filters.type, "Townhouse");
   assert.equal(r.filters.maxPrice, null);
+});
+
+test("a new request with a city starts a new search instead of keeping old filters", async () => {
+  await say("3 bed townhomes in San Diego under 900k");
+  const r = await say("Show me homes in Irvine under $1.2M");
+  assert.equal(r.step, STEP.ASK_TYPE);   // asks about the type again
+  assert.deepEqual(
+    [r.filters.city, r.filters.maxPrice, r.filters.type, r.filters.beds],
+    ["Irvine", 1_200_000, null, null],
+  );
+});
+
+test("a new request in the middle of the questions starts over too", async () => {
+  await say("homes in Tustin");
+  await say("900k");
+  const r = await say("I'm looking for condos in Irvine");
+  assert.equal(r.step, STEP.ASK_BUDGET);
+  assert.deepEqual([r.filters.city, r.filters.type, r.filters.maxPrice], ["Irvine", "Condominium", null]);
+});
+
+test('"show me the ones in Tustin" refines the current search', async () => {
+  await say("condos in Irvine under 900k");
+  await say("show me the ones in Tustin");
+  const last = calls.at(-1)!;
+  assert.deepEqual([last.filters.city, last.filters.type, last.filters.maxPrice], ["Tustin", "Condominium", 900_000]);
+});
+
+test("which messages count as a new request", () => {
+  for (const yes of ["Show me homes in Irvine", "find me condos in Tustin", "Hi, I'm looking for a house in Irvine", "I want a condo in Irvine", "can you search for homes in Tustin"]) {
+    assert.equal(startsNewSearch(yes), true, yes);
+  }
+  for (const no of ["what about Tustin?", "show me the ones with a pool", "find the same in Irvine", "condos instead", "Irvine"]) {
+    assert.equal(startsNewSearch(no), false, no);
+  }
 });
 
 test("each user has their own session", async () => {

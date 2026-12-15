@@ -62,7 +62,7 @@ for s in $PYTHON_SKILLS; do
 done
 
 step "Indexes"
-if [ -f "$DIR/semantic-search/embeddings/listings.json" ]; then ok "Listing embeddings"; else problem "No listing embeddings. Run ./scripts/setup.sh (it runs semantic-search/scripts/build.py)."; fi
+if [ -f "$DIR/semantic-search/embeddings/listings.npy" ]; then ok "Listing embeddings"; else problem "No listing embeddings. Run ./scripts/setup.sh (it runs semantic-search/scripts/build.py)."; fi
 if [ -f "$DIR/rag-assistant/index/index.json" ]; then ok "RAG index"; else problem "No RAG index. Run ./scripts/setup.sh (it runs rag-assistant/scripts/build_index.py)."; fi
 
 step "Database"

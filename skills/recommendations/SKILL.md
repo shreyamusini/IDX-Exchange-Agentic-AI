@@ -79,4 +79,4 @@ venv/bin/pip install -r requirements.txt
 ```
 
 - The database login comes from the shared `skills/.env`. This skill needs no settings of its own.
-- Similarity uses `semantic-search/embeddings/listings.json`. Run `semantic-search`'s `build.py` first. Listings without an embedding are still scored, on price, bedrooms, city, and size only.
+- Similarity uses `semantic-search/embeddings/listings.npy` (with `listings.meta.json`). Run `semantic-search`'s `build.py` first. Listings without an embedding are still scored, on price, bedrooms, city, and size only.

@@ -6,7 +6,7 @@ import sys
 import numpy as np
 from dotenv import load_dotenv
 from openai import OpenAI
-from build import MODEL, OUT, SKILL_DIR, embed_texts
+from build import MODEL, OUT, SKILL_DIR, embed_texts, load_index
 
 def fail(message: str) -> int:
     print(json.dumps({"ok": False, "error": message}))
@@ -19,12 +19,13 @@ def parse_args():
     return p.parse_args()
 
 def load_embeddings(path):
-    saved = json.loads(path.read_text())
-    if saved["model"] != MODEL:
-        raise ValueError(f"Embeddings were build with {saved['model']}, not {MODEL}.")
-    ids = [l["id"] for l in saved["listings"]]
-    matrix = np.array([l["embedding"] for l in saved["listings"]], dtype=np.float32)
-    return ids, matrix, saved.get("built_at")
+    index = load_index(path)
+    if index is None:
+        raise FileNotFoundError("No embeddings yet. Run build.py first.")
+    meta, matrix = index
+    if meta["model"] != MODEL:
+        raise ValueError(f"Embeddings were built with {meta['model']}, not {MODEL}. Run build.py again.")
+    return meta["ids"], matrix, meta.get("built_at")
 
 def top_matches(query_vec, ids, matrix, k):
     matrix = matrix / np.linalg.norm(matrix, axis = 1, keepdims = True)

@@ -12,6 +12,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import numpy as np
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 import score  # noqa: E402
 
@@ -79,12 +81,10 @@ class SimilarityScoreTests(unittest.TestCase):
 
 class LoadEmbeddingsTests(unittest.TestCase):
     def write(self, folder, model=score.MODEL):
-        path = Path(folder) / "listings.json"
-        path.write_text(json.dumps({"model": model, "listings": [
-            {"id": "1", "hash": "h", "embedding": [1.0, 0.0]},
-            {"id": "2", "hash": "h", "embedding": [0.0, 1.0]},
-            {"id": "3", "hash": "h", "embedding": [1.0, 1.0]},
-        ]}))
+        """An index in semantic-search's format: listings.npy plus listings.meta.json."""
+        path = Path(folder) / "listings.npy"
+        np.save(path, np.array([[1.0, 0.0], [0.0, 1.0], [1.0, 1.0]], dtype=np.float32))
+        path.with_suffix(".meta.json").write_text(json.dumps({"model": model, "ids": ["1", "2", "3"], "hashes": ["h"] * 3}))
         return path
 
     def test_only_requested_ids(self):
@@ -93,7 +93,13 @@ class LoadEmbeddingsTests(unittest.TestCase):
 
     def test_missing_file_means_no_embeddings(self):
         with tempfile.TemporaryDirectory() as d:
-            self.assertEqual(score.load_embeddings({"1"}, Path(d) / "missing.json"), {})
+            self.assertEqual(score.load_embeddings({"1"}, Path(d) / "missing.npy"), {})
+
+    def test_meta_file_that_doesnt_match_is_ignored(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = self.write(d)
+            np.save(path, np.zeros((5, 2), dtype=np.float32))   # 5 rows, but 3 ids
+            self.assertEqual(score.load_embeddings({"1"}, path), {})
 
     def test_other_model_is_ignored(self):
         with tempfile.TemporaryDirectory() as d:

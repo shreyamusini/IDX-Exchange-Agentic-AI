@@ -37,7 +37,7 @@ function row(cells: string[]): string {
 }
 
 export function marketReportEmail(r: MarketReport): EmailContent {
-    const subject = `Weekly market report: ${r.area} · ${r.window.label}`;
+    const subject = `Market report: ${r.area} · ${r.window.label}`;
     const c = r.current;
 
     if (!c || c.sales === 0) {

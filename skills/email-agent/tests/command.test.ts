@@ -67,7 +67,7 @@ test("list shows only this user's pending drafts", async () => {
     const r = await email("--action", "list", "--user", "u1");
     assert.equal(r.ok, true);
     assert.equal(r.count, 1);
-    assert.match(r.message!, /Weekly market report: Pasadena → client@example.com/);
+    assert.match(r.message!, /Market report: Pasadena → client@example.com/);
     assert.doesNotMatch(r.message!, /Other user/);
 });
 

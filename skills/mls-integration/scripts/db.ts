@@ -38,6 +38,9 @@ pool = mysql.createPool({
     queueLimit: 0,
     decimalNumbers: true,
     dateStrings: true,
+    // MySQL 8+ needs the server's key for the first login after a restart.
+    // Fine here because the database is always local (localhost, or "mysql" in Docker).
+    allowPublicKeyRetrieval: true,
 });
 return pool;
 }

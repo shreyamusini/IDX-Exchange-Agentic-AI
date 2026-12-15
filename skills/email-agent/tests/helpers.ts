@@ -41,7 +41,7 @@ export function ageDraft(id: string, ms: number): void {
 
 export const SAMPLE = {
     to: "client@example.com",
-    subject: "Weekly market report: Pasadena",
+    subject: "Market report: Pasadena",
     html: "<p>Report</p>",
     text: "Report",
 };
