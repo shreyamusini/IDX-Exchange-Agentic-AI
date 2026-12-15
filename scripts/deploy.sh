@@ -84,6 +84,11 @@ if [ -n "$OPENCLAW_CLI" ] || { [ -d "$OPENCLAW_DIR" ] && command -v pnpm >/dev/n
   openclaw_cli config set "agents.entries.$AGENT.skills" '["orchestrator"]' && ok "orchestrator is the agent's only skill"
   openclaw_cli config set channels.whatsapp.streaming.chunkMode newline && ok "Long WhatsApp replies split at line breaks"
   openclaw_cli config set agents.defaults.typingMode instant && ok "Typing indicator starts right away"
+  # In self-chat, OpenClaw stays offline so the phone keeps its notifications, and WhatsApp hides
+  # "typing..." from offline devices. A reaction on the user's message shows the work instead.
+  openclaw_cli config set messages.ackReaction "💬" &&
+    openclaw_cli config set messages.ackReactionScope direct &&
+    openclaw_cli config set messages.statusReactions.enabled true && ok "💬 reaction while a reply is being prepared"
   # Same as `openclaw hooks enable`, which only works while the gateway is stopped
   openclaw_cli config set "hooks.internal.entries.$HOOK.enabled" true && ok "/new also starts a new search in the skills"
   if [ "$IN_CONTAINER" = 1 ]; then
@@ -96,6 +101,9 @@ else
   echo "      pnpm openclaw config set agents.entries.coordinator.skills '[\"orchestrator\"]'"
   echo "      pnpm openclaw config set channels.whatsapp.streaming.chunkMode newline"
   echo "      pnpm openclaw config set agents.defaults.typingMode instant"
+  echo "      pnpm openclaw config set messages.ackReaction 💬"
+  echo "      pnpm openclaw config set messages.ackReactionScope direct"
+  echo "      pnpm openclaw config set messages.statusReactions.enabled true"
   echo "      pnpm openclaw config set hooks.internal.entries.$HOOK.enabled true"
   echo "      pnpm openclaw gateway restart"
 fi

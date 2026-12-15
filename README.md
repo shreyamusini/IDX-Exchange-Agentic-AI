@@ -76,7 +76,8 @@ mls-integration  semantic-search  recommendations  market-analytics   rag-assist
 
 ```
 WhatsApp message ─▶ OpenClaw WhatsApp channel (the message handler)
-                      ├─ typing indicator while the agent works (agents.defaults.typingMode)
+                      ├─ typing indicator while the agent works (agents.defaults.typingMode),
+                      │  plus a 💬 reaction on the user's message (messages.statusReactions)
                       ├─ coordinator runs orchestrate.ts --user <sender> --message <text>
                       ├─ on an unexpected error: "Sorry, I hit an issue. Please try again."
                       │    (the real error goes to the gateway log)
@@ -563,7 +564,7 @@ No test calls OpenAI or sends an email: fake clients stand in for the API, the o
 
 **Future-dated sales are ignored.** Date windows only use sales that closed on or before today.
 
-**The WhatsApp layer is OpenClaw's channel.** The handbook's `onWhatsAppMessage` handler is what OpenClaw's WhatsApp channel already does: it shows the typing indicator, runs the coordinator, and sends the reply. The orchestrator returns WhatsApp-ready text (cards with `*bold*` and emoji), long replies are split at line breaks so a card is never cut in half, and an unexpected error becomes "Sorry, I hit an issue. Please try again." while the real error goes to the log.
+**The WhatsApp layer is OpenClaw's channel.** The handbook's `onWhatsAppMessage` handler is what OpenClaw's WhatsApp channel already does: it shows the typing indicator, runs the coordinator, and sends the reply. The skills don't hold the WhatsApp connection, so the handbook's `sendTypingIndicator` is the gateway's `typingMode: instant`. In self-chat mode OpenClaw marks itself offline so the phone keeps its notifications, and WhatsApp hides "typing…" from offline devices, so the gateway also reacts to each message with 💬 and updates that reaction while the reply is prepared. The orchestrator returns WhatsApp-ready text (cards with `*bold*` and emoji), long replies are split at line breaks so a card is never cut in half, and an unexpected error becomes "Sorry, I hit an issue. Please try again." while the real error goes to the log.
 
 **Emails are never sent without approval, enforced in code.** An email request only creates a draft and shows a preview. `sendApprovedEmail()` takes a draft id, not an email, so only a saved draft can be sent, and it refuses unless the user's own reply is a clear approval, the draft belongs to the same user, is still pending, is less than 24 hours old, and has a valid address. A sent or cancelled draft can't be sent again, and a failed send leaves the draft pending so it can be retried.
 
