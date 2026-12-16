@@ -281,8 +281,8 @@ The coordinator agent's skill allowlist contains only `orchestrator`, so every m
     │   │   ├── email.ts                 emailDraftAgent(): copy-only draft when there's no address
     │   │   ├── combine.ts               formatCombinedResponse(): one reply with a section per agent
     │   │   └── orchestrate.ts           orchestrate(), planEmail(), session memory, resolveListing, entry point
-    │   ├── hooks/reset-skill-sessions/  OpenClaw hook: /new also clears the skills' saved search
-    │   └── tests/                       106 tests
+    │   ├── hooks/reset-skill-sessions/  OpenClaw hook: on /new, greets the user and clears their saved search
+    │   └── tests/                       108 tests
     └── email-agent/                     Week 11: email drafts with a human approval gate
         ├── SKILL.md
         ├── scripts/
@@ -530,7 +530,7 @@ No test calls OpenAI or sends an email: fake clients stand in for the API, the o
 
 **Data quirks.** The handbook assumed `PoolPrivateYN` holds `"True"`/`"False"`, but the real table stores `1` for yes and `NULL` for no. The query layer maps the parser's values to `1`, and "no pool" to `IS NULL OR = 0`. Without this, every pool search returned zero results.
 
-**Session memory is saved to files.** OpenClaw starts the skill as a new process for every WhatsApp message, so the handbook's in-memory `Map` would be empty each time. `session.ts` keeps the handbook's `getSession`/`updateSession`/`clearSession` API and also saves each session to `sessions/<user>.json`. Sessions expire after 30 minutes. User IDs are sanitized so they can't write outside that folder. These files live outside OpenClaw, so an OpenClaw hook (`orchestrator/hooks/reset-skill-sessions`) clears them when a user sends `/new` or `/reset`, and a new conversation also starts a new search. It removes only that sender's files, matched by phone number. `deploy.sh` installs and enables it.
+**Session memory is saved to files.** OpenClaw starts the skill as a new process for every WhatsApp message, so the handbook's in-memory `Map` would be empty each time. `session.ts` keeps the handbook's `getSession`/`updateSession`/`clearSession` API and also saves each session to `sessions/<user>.json`. Sessions expire after 30 minutes. User IDs are sanitized so they can't write outside that folder. These files live outside OpenClaw, so an OpenClaw hook (`orchestrator/hooks/reset-skill-sessions`) clears them when a user sends `/new` or `/reset`, and a new conversation also starts a new search. The same hook replies with a short greeting that says what the assistant can do (OpenClaw sends it in place of its "New session started" notice). It removes only that sender's files, matched by phone number. `deploy.sh` installs and enables it.
 
 **Not depending on the agent's choices.** The model sometimes ran two commands for one message, or used an older command out of habit. The skills handle both in code: `search.ts` sends home-for-sale requests into the same conversation as `chat.ts`, and an identical message from the same person within 2 minutes is ignored as a duplicate.
 
