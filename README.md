@@ -78,7 +78,8 @@ mls-integration  semantic-search  recommendations  market-analytics   rag-assist
 WhatsApp message ─▶ OpenClaw WhatsApp channel (the message handler)
                       ├─ typing indicator while the agent works (agents.defaults.typingMode),
                       │  plus a 💬 reaction on the user's message (messages.statusReactions)
-                      ├─ coordinator runs orchestrate.ts --user <sender> --message <text>
+                      ├─ coordinator runs orchestrate.ts --user <sender>, with the message on stdin
+                      │  (a quoted heredoc, so the shell can't change "$1.2M")
                       ├─ on an unexpected error: "Sorry, I hit an issue. Please try again."
                       │    (the real error goes to the gateway log)
                       └─ reply sent in WhatsApp formatting (*bold*, emoji cards),
@@ -282,7 +283,7 @@ The coordinator agent's skill allowlist contains only `orchestrator`, so every m
     │   │   ├── combine.ts               formatCombinedResponse(): one reply with a section per agent
     │   │   └── orchestrate.ts           orchestrate(), planEmail(), session memory, resolveListing, entry point
     │   ├── hooks/reset-skill-sessions/  OpenClaw hook: on /new, greets the user and clears their saved search
-    │   └── tests/                       108 tests
+    │   └── tests/                       113 tests
     └── email-agent/                     Week 11: email drafts with a human approval gate
         ├── SKILL.md
         ├── scripts/

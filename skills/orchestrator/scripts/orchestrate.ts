@@ -240,6 +240,18 @@ function out(data: Record<string, unknown>): void {
     console.log(JSON.stringify(data, null, 2));
 }
 
+// The message comes from --message, or from stdin. The agent sends it on stdin with a quoted
+// heredoc (<<'MSG'), so the shell can't change it: inside double quotes, "$1.2M" would become
+// ".2M", because the shell reads $1 as a variable.
+export function messageFrom(flag: string | undefined, readStdin: () => string): string {
+    if (flag !== undefined) return flag.trim();
+    try {
+        return readStdin().trim();
+    } catch {
+        return "";
+    }
+}
+
 async function main(): Promise<void> {
     const { values } = parseArgs({
         options: {
@@ -248,11 +260,11 @@ async function main(): Promise<void> {
         },
     });
 
-    const message = values.message?.trim();
+    const message = messageFrom(values.message, () => (process.stdin.isTTY ? "" : readFileSync(0, "utf8")));
     const user = values.user?.trim() || DEFAULT_USER;
 
     if (!message) {
-        out({ ok: false, error: 'Pass --message "<what the user said>".' });
+        out({ ok: false, error: "Pass the user's message on stdin (<<'MSG' ... MSG) or with --message." });
         process.exitCode = 1;
         return;
     }

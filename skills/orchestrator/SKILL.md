@@ -30,11 +30,13 @@ When a message mixes topics, the orchestrator runs every agent it needs at the s
 Run this for **every** message, with the sender's ID and their exact words:
 
 ```bash
-node --experimental-strip-types {baseDir}/scripts/orchestrate.ts --user "<sender ID>" --message "<the user's message>"
+node --experimental-strip-types {baseDir}/scripts/orchestrate.ts --user "<sender ID>" <<'MSG'
+<the user's message, exactly as written>
+MSG
 ```
 
 - `--user`: the sender's WhatsApp number or chat ID, for example `+14085551234`. Use the same value for every message from the same person. The orchestrator uses it to remember the conversation (the last search, and the last listings shown, so "more like the second one" works). If you don't know the sender's ID, leave it out.
-- `--message`: the user's message, exactly as written.
+- The message goes between `<<'MSG'` and `MSG`, exactly as the user wrote it. Always use this form, with the quotes around `'MSG'`: it stops the shell from changing the message. In double quotes, "$1.2M" would become ".2M". Never put the message in `--message "..."`.
 
 ## Output
 
